@@ -1,0 +1,395 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Database } from "./db";
+import { DomainError, type Project, type Submission, type User } from "./types";
+import { canManageProject } from "./policy";
+const uuid = z.string().uuid();
+const text = (max: number, min = 1) => z.string().trim().min(min).max(max);
+const visibility = z.enum(["public", "private"]);
+const repo = z.union([
+  z.literal(""),
+  z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/),
+]);
+const luma = z.union([
+  z.literal(""),
+  z
+    .string()
+    .url()
+    .refine((s) => {
+      const u = new URL(s);
+      return (
+        u.protocol === "https:" && ["lu.ma", "luma.com"].includes(u.hostname)
+      );
+    }),
+]);
+const projectSchema = z.object({
+  title: text(120),
+  description: text(12000),
+  repo_url: repo,
+  visibility,
+});
+const submissionSchema = z.object({
+  title: text(160),
+  body: text(12000),
+  visibility,
+});
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((v) => {
+    const d = new Date(`${v}T12:00:00Z`);
+    return !isNaN(d.valueOf()) && d.toISOString().slice(0, 10) === v;
+  });
+const sessionSchema = z.object({
+  number: z.coerce.number().int().positive(),
+  title: text(160),
+  date,
+  description: text(12000, 0),
+  luma_url: luma,
+  attendance: z.number().int().min(0).max(1000000).nullable(),
+  registrations: z.number().int().min(0).max(1000000).nullable(),
+  notes: text(12000, 0),
+  submissions_open: z.boolean(),
+});
+export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new DomainError("invalid");
+  return result.data;
+}
+export function id(value: unknown) {
+  return parse(uuid, value);
+}
+export async function audit(
+  db: Database,
+  user: User,
+  action: string,
+  target: string,
+) {
+  await db.query(
+    "INSERT INTO audit_log(actor_id,action,target_id) VALUES($1,$2,$3)",
+    [user.id, action, target],
+  );
+}
+export async function projectAccess(
+  db: Database,
+  user: User,
+  projectId: string,
+  manage = false,
+): Promise<Project> {
+  const { rows } = await db.query<Project>(
+    "SELECT * FROM projects WHERE id=$1 FOR UPDATE",
+    [id(projectId)],
+  );
+  const project = rows[0];
+  if (!project) throw new DomainError("forbidden");
+  if (canManageProject(user, project)) return project;
+  if (
+    !manage &&
+    (
+      await db.query(
+        "SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2",
+        [project.id, user.id],
+      )
+    ).rows.length
+  )
+    return project;
+  throw new DomainError("forbidden");
+}
+export function requireAdmin(user: User) {
+  if (user.role !== "admin") throw new DomainError("forbidden");
+}
+export async function saveProject(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  const values = parse(projectSchema, data);
+  const projectId = data.id ? id(data.id) : randomUUID();
+  if (data.id) {
+    const project = await projectAccess(db, user, projectId, true);
+    if (project.version !== Number(data.version))
+      throw new DomainError("conflict");
+    await db.query(
+      `UPDATE projects SET title=$2,description=$3,repo_url=$4,visibility=$5,status='pending',featured=false,review_note='',version=version+1,updated_at=now() WHERE id=$1`,
+      [
+        projectId,
+        values.title,
+        values.description,
+        values.repo_url,
+        values.visibility,
+      ],
+    );
+  } else {
+    const ownerId =
+      user.role === "admin" && data.owner_id ? id(data.owner_id) : user.id;
+    if (
+      !(
+        await db.query("SELECT 1 FROM users WHERE id=$1 AND NOT suspended", [
+          ownerId,
+        ])
+      ).rows.length
+    )
+      throw new DomainError("memberMissing");
+    await db.query(
+      `INSERT INTO projects(id,owner_id,title,description,repo_url,visibility,status) VALUES($1,$2,$3,$4,$5,$6,'pending')`,
+      [
+        projectId,
+        ownerId,
+        values.title,
+        values.description,
+        values.repo_url,
+        values.visibility,
+      ],
+    );
+    await db.query(
+      "INSERT INTO project_members(project_id,user_id) VALUES($1,$2)",
+      [projectId, ownerId],
+    );
+  }
+  await audit(db, user, "save_project", projectId);
+  return projectId;
+}
+export async function changeMember(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  const project = await projectAccess(db, user, id(data.project_id), true);
+  const username = parse(text(39), data.username)
+    .toLowerCase()
+    .replace(/^@/, "");
+  const member = (
+    await db.query<User>(
+      "SELECT * FROM users WHERE username=$1 AND NOT suspended",
+      [username],
+    )
+  ).rows[0];
+  if (!member) throw new DomainError("memberMissing");
+  if (data.remove === "yes") {
+    if (member.id === project.owner_id) throw new DomainError("forbidden");
+    await db.query(
+      "DELETE FROM project_members WHERE project_id=$1 AND user_id=$2",
+      [project.id, member.id],
+    );
+  } else
+    await db.query(
+      "INSERT INTO project_members(project_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+      [project.id, member.id],
+    );
+  await db.query(
+    "UPDATE projects SET status='pending',featured=false,review_note='',version=version+1,updated_at=now() WHERE id=$1",
+    [project.id],
+  );
+  await audit(db, user, "change_team", project.id);
+}
+export async function saveSubmission(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+  images: { id: string; alt: string }[] = [],
+) {
+  const values = parse(submissionSchema, data);
+  const project = await projectAccess(db, user, id(data.project_id));
+  const submissionId = data.id ? id(data.id) : randomUUID();
+  const sessionId = id(data.session_id);
+  // Lock session too so closing it and creating an update cannot race.
+  const session = (
+    await db.query<{ submissions_open: boolean }>(
+      "SELECT submissions_open FROM sessions WHERE id=$1 FOR UPDATE",
+      [sessionId],
+    )
+  ).rows[0];
+  if (!session) throw new DomainError("invalid");
+  if (!data.id && !session.submissions_open) throw new DomainError("closed");
+  if (data.id) {
+    const old = (
+      await db.query<Submission>(
+        "SELECT * FROM submissions WHERE id=$1 FOR UPDATE",
+        [submissionId],
+      )
+    ).rows[0];
+    if (!old || old.project_id !== project.id || old.session_id !== sessionId)
+      throw new DomainError("forbidden");
+    if (old.version !== Number(data.version)) throw new DomainError("conflict");
+    await db.query(
+      "UPDATE submissions SET title=$2,body=$3,visibility=$4,status='pending',review_note='',version=version+1,updated_at=now() WHERE id=$1",
+      [submissionId, values.title, values.body, values.visibility],
+    );
+  } else {
+    if (
+      (
+        await db.query(
+          "SELECT 1 FROM submissions WHERE project_id=$1 AND session_id=$2",
+          [project.id, sessionId],
+        )
+      ).rows.length
+    )
+      throw new DomainError("duplicate");
+    await db.query(
+      "INSERT INTO submissions(id,project_id,session_id,author_id,title,body,visibility,status) VALUES($1,$2,$3,$4,$5,$6,$7,'pending')",
+      [
+        submissionId,
+        project.id,
+        sessionId,
+        user.id,
+        values.title,
+        values.body,
+        values.visibility,
+      ],
+    );
+  }
+  const rawCredits = Array.isArray(data.credits) ? data.credits : [];
+  const credits = [...new Set(rawCredits.map(id))];
+  if (!credits.length) throw new DomainError("invalid");
+  for (const credit of credits) {
+    if (
+      !(
+        await db.query(
+          "SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2",
+          [project.id, credit],
+        )
+      ).rows.length
+    )
+      throw new DomainError("memberMissing");
+  }
+  await db.query("DELETE FROM submission_credits WHERE submission_id=$1", [
+    submissionId,
+  ]);
+  for (const credit of credits)
+    await db.query(
+      "INSERT INTO submission_credits(submission_id,user_id) VALUES($1,$2)",
+      [submissionId, credit],
+    );
+  const remove = Array.isArray(data.remove_images)
+    ? data.remove_images.map(id)
+    : [];
+  const removedImages: string[] = [];
+  for (const mediaId of remove) {
+    const removed = await db.query<{ id: string }>(
+      "DELETE FROM media WHERE id=$1 AND submission_id=$2 RETURNING id",
+      [mediaId, submissionId],
+    );
+    removedImages.push(...removed.rows.map((image) => image.id));
+  }
+  const existing = (
+    await db.query("SELECT id FROM media WHERE submission_id=$1", [
+      submissionId,
+    ])
+  ).rows.length;
+  if (existing + images.length > 6) throw new DomainError("tooManyImages");
+  for (const image of images)
+    await db.query("INSERT INTO media(id,submission_id,alt) VALUES($1,$2,$3)", [
+      image.id,
+      submissionId,
+      image.alt,
+    ]);
+  await audit(db, user, "save_submission", submissionId);
+  return { projectId: project.id, removedImages };
+}
+export async function saveSession(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  requireAdmin(user);
+  const values = parse(sessionSchema, data),
+    sessionId = data.id ? id(data.id) : randomUUID();
+  const args = [
+    sessionId,
+    values.number,
+    values.title,
+    values.date,
+    values.description,
+    values.luma_url,
+    values.submissions_open,
+    values.attendance,
+    values.registrations,
+    values.notes,
+  ];
+  if (data.id)
+    await db.query(
+      "UPDATE sessions SET number=$2,title=$3,date=$4,description=$5,luma_url=$6,submissions_open=$7,attendance=$8,registrations=$9,notes=$10 WHERE id=$1",
+      args,
+    );
+  else
+    await db.query(
+      "INSERT INTO sessions(id,number,title,date,description,luma_url,submissions_open,attendance,registrations,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      args,
+    );
+  await audit(db, user, "save_session", sessionId);
+  return sessionId;
+}
+export async function moderate(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  requireAdmin(user);
+  const table = parse(z.enum(["projects", "submissions"]), data.table);
+  const target = id(data.id),
+    status = parse(z.enum(["approved", "rejected"]), data.status);
+  const note = parse(text(1000, 0), data.review_note ?? "");
+  const result = await db.query(
+    `UPDATE ${table} SET status=$2,review_note=$3,version=version+1,updated_at=now() ${table === "projects" ? ",featured=false" : ""} WHERE id=$1 AND version=$4 RETURNING id`,
+    [target, status, note, Number(data.version)],
+  );
+  if (!result.rows.length) throw new DomainError("conflict");
+  await audit(db, user, `moderate_${table}_${status}`, target);
+}
+export async function feature(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  requireAdmin(user);
+  const table = parse(z.enum(["projects", "users"]), data.table),
+    target = id(data.id);
+  const enabled = data.enabled === "yes";
+  const row = (
+    await db.query(`SELECT * FROM ${table} WHERE id=$1 FOR UPDATE`, [target])
+  ).rows[0];
+  if (!row) throw new DomainError("invalid");
+  if (
+    table === "projects" &&
+    enabled &&
+    (row.visibility !== "public" || row.status !== "approved")
+  )
+    throw new DomainError("invalid");
+  await db.query(`UPDATE ${table} SET featured=$2 WHERE id=$1`, [
+    target,
+    enabled,
+  ]);
+  await audit(db, user, `feature_${table}`, target);
+}
+export async function manageUser(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  requireAdmin(user);
+  const target = id(data.id);
+  // Prevent self lockout. Bootstrap admins are only assigned at first registration.
+  if (target === user.id) throw new DomainError("forbidden");
+  const role = parse(z.enum(["maker", "admin"]), data.role),
+    suspended = data.suspended === "yes";
+  await db.query("UPDATE users SET role=$2,suspended=$3 WHERE id=$1", [
+    target,
+    role,
+    suspended,
+  ]);
+  if (suspended)
+    await db.query("DELETE FROM auth_sessions WHERE user_id=$1", [target]);
+  await audit(db, user, "manage_user", target);
+}
+export async function saveProfile(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  const values = parse(z.object({ name: text(100), bio: text(2000, 0) }), data);
+  await db.query("UPDATE users SET name=$2,bio=$3 WHERE id=$1", [
+    user.id,
+    values.name,
+    values.bio,
+  ]);
+}

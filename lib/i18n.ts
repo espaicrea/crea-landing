@@ -587,13 +587,3 @@ export const messages: Record<Locale, SiteCopy> = {
 export function getMessages(locale: Locale) {
   return messages[locale];
 }
-
-export function getPageMetadata(locale: Locale, pathname: string) {
-  const copy = getMessages(locale);
-
-  if (pathname.startsWith('/about')) {
-    return copy.aboutPage.metadata;
-  }
-
-  return copy.metadata;
-}

@@ -1,0 +1,66 @@
+export type Visibility = "public" | "private";
+export type Status = "pending" | "approved" | "rejected";
+export type User = {
+  id: string;
+  github_id: string;
+  username: string;
+  name: string;
+  bio: string;
+  role: "maker" | "admin";
+  featured: boolean;
+  suspended: boolean;
+};
+export type Project = {
+  id: string;
+  owner_id: string;
+  title: string;
+  description: string;
+  repo_url: string;
+  visibility: Visibility;
+  status: Status;
+  review_note: string;
+  featured: boolean;
+  version: number;
+};
+export type Session = {
+  id: string;
+  number: number;
+  title: string;
+  date: string;
+  description: string;
+  luma_url: string;
+  submissions_open: boolean;
+  attendance: number | null;
+  registrations: number | null;
+  notes: string;
+};
+export type Submission = {
+  id: string;
+  project_id: string;
+  session_id: string;
+  author_id: string;
+  title: string;
+  body: string;
+  visibility: Visibility;
+  status: Status;
+  review_note: string;
+  version: number;
+  project_title?: string;
+  session_title?: string;
+};
+export type Media = { id: string; submission_id: string; alt: string };
+export class DomainError extends Error {
+  constructor(
+    public code:
+      | "forbidden"
+      | "closed"
+      | "duplicate"
+      | "invalid"
+      | "conflict"
+      | "memberMissing"
+      | "imageError"
+      | "tooManyImages",
+  ) {
+    super(code);
+  }
+}

@@ -1,7 +1,8 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { getMessages, getPageMetadata, LANGUAGE_COOKIE, locales, type Locale } from '@/lib/i18n';
+import { getMessages, LANGUAGE_COOKIE, locales, type Locale } from '@/lib/i18n';
 
 type LanguageContextValue = {
   locale: Locale;
@@ -18,18 +19,6 @@ function persistLocale(locale: Locale) {
   document.cookie = `${LANGUAGE_COOKIE}=${locale}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
 }
 
-function syncDocument(locale: Locale) {
-  const metadata = getPageMetadata(locale, window.location.pathname);
-
-  document.documentElement.lang = locale;
-  document.title = metadata.title;
-
-  const descriptionElement = document.querySelector('meta[name="description"]');
-  if (descriptionElement) {
-    descriptionElement.setAttribute('content', metadata.description);
-  }
-}
-
 export default function LanguageProvider({
   children,
   initialLocale,
@@ -37,12 +26,17 @@ export default function LanguageProvider({
   children: ReactNode;
   initialLocale: Locale;
 }) {
-  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const router = useRouter();
+  function setLocale(next: Locale) {
+    persistLocale(next);
+    setLocaleState(next);
+    router.refresh();
+  }
   const copy = getMessages(locale);
 
   useEffect(() => {
-    persistLocale(locale);
-    syncDocument(locale);
+    document.documentElement.lang = locale;
   }, [locale]);
 
   return (

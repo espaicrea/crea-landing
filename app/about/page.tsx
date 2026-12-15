@@ -3,9 +3,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowLeft, ArrowUpRight, CalendarDays, Mail, MapPin, Users } from 'lucide-react';
-import Footer from '@/components/Footer';
-import LanguageSwitcher from '@/components/LanguageSwitcher';
-import NavBar from '@/components/NavBar';
 import { useLanguage } from '@/components/LanguageProvider';
 import { organization } from '@/lib/organization';
 
@@ -40,10 +37,8 @@ export default function AboutPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col border-x-4 border-black max-w-[1440px] mx-auto bg-white">
+    <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
-      <NavBar />
-
       <main className="flex-grow">
         <section className="grid grid-cols-1 lg:grid-cols-12 border-b-4 border-black">
           <div className="lg:col-span-7 p-7 sm:p-10 lg:p-16 border-b-4 lg:border-b-0 lg:border-r-4 border-black flex flex-col justify-center min-h-[620px]">
@@ -83,9 +78,8 @@ export default function AboutPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-5 grid grid-rows-[auto_280px] lg:grid-rows-[auto_1fr] bg-mondrian-yellow">
-            <LanguageSwitcher className="w-42 justify-self-end border-t-0 border-r-0" />
-            <div className="relative border-t-4 border-black overflow-hidden group">
+          <div className="lg:col-span-5 grid min-h-[280px] bg-mondrian-yellow">
+            <div className="relative overflow-hidden group">
               <Image
                 src="/img/img2.jpg"
                 alt={page.hero.imageAlt}
@@ -201,8 +195,6 @@ export default function AboutPage() {
           </div>
         </section>
       </main>
-
-      <Footer />
-    </div>
+    </>
   );
 }
