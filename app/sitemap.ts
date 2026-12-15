@@ -8,7 +8,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1,
     },
     {
-      url: 'https://espaicrea.cat/qui-som',
+      url: 'https://espaicrea.cat/about',
       changeFrequency: 'monthly',
       priority: 0.9,
     },

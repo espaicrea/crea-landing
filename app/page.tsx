@@ -38,7 +38,7 @@ export default function Home() {
                 {copy.hero.nextEvent}
                 <ExternalLinkIcon className="w-5 h-5" />
               </Link>
-              <Link className="h-14 px-8 bg-white text-black text-lg font-extrabold border-4 border-black hover:bg-mondrian-yellow transition-all py-2.5 flex items-center justify-center" href="/qui-som">
+              <Link className="h-14 px-8 bg-white text-black text-lg font-extrabold border-4 border-black hover:bg-mondrian-yellow transition-all py-2.5 flex items-center justify-center" href="/about">
                 {copy.hero.learnMore}
               </Link>
             </div>
@@ -103,7 +103,7 @@ export default function Home() {
                 </p>
                 <Link
                   className="inline-flex min-h-12 items-center justify-center bg-white px-4 py-3 text-sm font-extrabold uppercase text-black border-4 border-black hover:bg-mondrian-yellow transition-colors"
-                  href="/qui-som"
+                  href="/about"
                 >
                   {copy.about.readMore}
                 </Link>

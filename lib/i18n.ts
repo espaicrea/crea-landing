@@ -70,8 +70,6 @@ type SiteCopy = {
   footer: {
     description: string;
     aboutOrganization: string;
-    legalIdentityLabel: string;
-    taxIdLabel: string;
     location: string;
     codeOfConduct: string;
     privacyPolicy: string;
@@ -84,19 +82,12 @@ type SiteCopy = {
       description: string;
     };
     hero: {
-      eyebrow: string;
       title: string;
       highlight: string;
       lead: string;
       eventCta: string;
       contactCta: string;
       imageAlt: string;
-    };
-    identityCard: {
-      label: string;
-      title: string;
-      description: string;
-      nonprofit: string;
     };
     mission: {
       label: string;
@@ -133,19 +124,6 @@ type SiteCopy = {
       label: string;
       title: string;
       body: string;
-    };
-    transparency: {
-      label: string;
-      title: string;
-      intro: string;
-      legalName: string;
-      taxId: string;
-      brand: string;
-      legalForm: string;
-      legalFormValue: string;
-      location: string;
-      contact: string;
-      website: string;
     };
     cta: {
       title: string;
@@ -210,8 +188,6 @@ export const messages: Record<Locale, SiteCopy> = {
     footer: {
       description: 'Fent realitat les idees dels estudiants de Barcelona des del 2025.',
       aboutOrganization: 'Qui som i què fem',
-      legalIdentityLabel: 'Entitat registrada',
-      taxIdLabel: 'NIF',
       location: 'Barcelona, Catalunya',
       codeOfConduct: 'Codi de conducta',
       privacyPolicy: 'Política de privacitat',
@@ -225,7 +201,6 @@ export const messages: Record<Locale, SiteCopy> = {
           "Coneix la missió, les trobades mensuals i la identitat legal de [crea], l'Associació Juvenil de Creadors de Barcelona (NIF G88904081).",
       },
       hero: {
-        eyebrow: 'Associació juvenil sense ànim de lucre · Barcelona',
         title: 'TEMPS, ESPAI I COMUNITAT',
         highlight: 'PER FER AVANÇAR IDEES',
         lead:
@@ -233,13 +208,6 @@ export const messages: Record<Locale, SiteCopy> = {
         eventCta: 'VEURE LA PROPERA TROBADA',
         contactCta: "ESCRIU-NOS",
         imageAlt: 'Participants treballant en projectes personals durant una trobada de [crea]',
-      },
-      identityCard: {
-        label: "L'entitat darrere de la marca",
-        title: 'ASSOCIACIO JUVENIL DE CREADORS DE BARCELONA',
-        description:
-          '[crea] i Espai Crea són els noms públics amb què l’associació presenta les seves activitats al domini espaicrea.cat.',
-        nonprofit: 'Entitat juvenil sense ànim de lucre',
       },
       mission: {
         label: 'La nostra missió',
@@ -307,20 +275,6 @@ export const messages: Record<Locale, SiteCopy> = {
         body:
           "L’associació no reparteix beneficis. Els recursos de l’entitat es destinen a sostenir les activitats, els espais, els materials i la comunitat. La nostra activitat principal no és vendre serveis ni generar trànsit comercial: és facilitar que més joves puguin donar continuïtat als seus projectes personals.",
       },
-      transparency: {
-        label: 'Transparència',
-        title: "L'entitat darrere de [crea]",
-        intro:
-          'Aquesta informació identifica de manera directa la relació entre la marca [crea], el domini espaicrea.cat i l’associació registrada que organitza les activitats.',
-        legalName: 'Nom legal complet',
-        taxId: 'Identificació fiscal',
-        brand: 'Marca pública',
-        legalForm: 'Naturalesa jurídica',
-        legalFormValue: 'Associació juvenil sense ànim de lucre',
-        location: 'Adreça física',
-        contact: 'Correu de contacte',
-        website: 'Web oficial',
-      },
       cta: {
         title: 'Vols avançar el teu projecte amb nosaltres?',
         description:
@@ -383,8 +337,6 @@ export const messages: Record<Locale, SiteCopy> = {
     footer: {
       description: 'Haciendo realidad las ideas de los estudiantes de Barcelona desde 2025.',
       aboutOrganization: 'Quiénes somos y qué hacemos',
-      legalIdentityLabel: 'Entidad registrada',
-      taxIdLabel: 'NIF',
       location: 'Barcelona, Cataluña',
       codeOfConduct: 'Código de conducta',
       privacyPolicy: 'Política de privacidad',
@@ -398,7 +350,6 @@ export const messages: Record<Locale, SiteCopy> = {
           'Conoce la misión, los encuentros mensuales y la identidad legal de [crea], la Associacio Juvenil de Creadors de Barcelona (NIF G88904081).',
       },
       hero: {
-        eyebrow: 'Asociación juvenil sin ánimo de lucro · Barcelona',
         title: 'TIEMPO, ESPACIO Y COMUNIDAD',
         highlight: 'PARA IMPULSAR IDEAS',
         lead:
@@ -406,13 +357,6 @@ export const messages: Record<Locale, SiteCopy> = {
         eventCta: 'VER EL PRÓXIMO ENCUENTRO',
         contactCta: 'ESCRÍBENOS',
         imageAlt: 'Participantes trabajando en proyectos personales durante un encuentro de [crea]',
-      },
-      identityCard: {
-        label: 'La entidad detrás de la marca',
-        title: 'ASSOCIACIO JUVENIL DE CREADORS DE BARCELONA',
-        description:
-          '[crea] y Espai Crea son los nombres públicos con los que la asociación presenta sus actividades en el dominio espaicrea.cat.',
-        nonprofit: 'Entidad juvenil sin ánimo de lucro',
       },
       mission: {
         label: 'Nuestra misión',
@@ -480,20 +424,6 @@ export const messages: Record<Locale, SiteCopy> = {
         body:
           'La asociación no reparte beneficios. Los recursos de la entidad se destinan a sostener las actividades, los espacios, los materiales y la comunidad. Nuestra actividad principal no es vender servicios ni generar tráfico comercial: es facilitar que más jóvenes puedan dar continuidad a sus proyectos personales.',
       },
-      transparency: {
-        label: 'Transparencia',
-        title: 'La entidad detrás de [crea]',
-        intro:
-          'Esta información identifica de forma directa la relación entre la marca [crea], el dominio espaicrea.cat y la asociación registrada que organiza las actividades.',
-        legalName: 'Nombre legal completo',
-        taxId: 'Identificación fiscal',
-        brand: 'Marca pública',
-        legalForm: 'Naturaleza jurídica',
-        legalFormValue: 'Asociación juvenil sin ánimo de lucro',
-        location: 'Dirección física',
-        contact: 'Correo de contacto',
-        website: 'Web oficial',
-      },
       cta: {
         title: '¿Quieres impulsar tu proyecto con nosotros?',
         description:
@@ -556,8 +486,6 @@ export const messages: Record<Locale, SiteCopy> = {
     footer: {
       description: "Bringing Barcelona students' ideas to life since 2025.",
       aboutOrganization: 'Who we are and what we do',
-      legalIdentityLabel: 'Registered organization',
-      taxIdLabel: 'Tax ID',
       location: 'Barcelona, Catalonia',
       codeOfConduct: 'Code of conduct',
       privacyPolicy: 'Privacy policy',
@@ -571,7 +499,6 @@ export const messages: Record<Locale, SiteCopy> = {
           'Discover the mission, monthly meetups and legal identity of [crea], the Associacio Juvenil de Creadors de Barcelona (Tax ID G88904081).',
       },
       hero: {
-        eyebrow: 'Youth nonprofit association · Barcelona',
         title: 'TIME, SPACE AND COMMUNITY',
         highlight: 'TO MOVE IDEAS FORWARD',
         lead:
@@ -579,13 +506,6 @@ export const messages: Record<Locale, SiteCopy> = {
         eventCta: 'VIEW THE NEXT MEETUP',
         contactCta: 'EMAIL US',
         imageAlt: 'Participants working on personal projects during a [crea] meetup',
-      },
-      identityCard: {
-        label: 'The organization behind the brand',
-        title: 'ASSOCIACIO JUVENIL DE CREADORS DE BARCELONA',
-        description:
-          '[crea] and Espai Crea are the public names the association uses to present its activities on the espaicrea.cat domain.',
-        nonprofit: 'Nonprofit youth association',
       },
       mission: {
         label: 'Our mission',
@@ -653,20 +573,6 @@ export const messages: Record<Locale, SiteCopy> = {
         body:
           'The association does not distribute profits. Its resources support the activities, spaces, materials and community. Our main activity is not selling services or generating commercial traffic; it is helping more young people give their personal projects the continuity they need.',
       },
-      transparency: {
-        label: 'Transparency',
-        title: 'The organization behind [crea]',
-        intro:
-          'This information directly identifies the relationship between the [crea] brand, the espaicrea.cat domain and the registered association that organizes the activities.',
-        legalName: 'Full legal name',
-        taxId: 'Tax identification',
-        brand: 'Public brand',
-        legalForm: 'Legal nature',
-        legalFormValue: 'Nonprofit youth association',
-        location: 'Physical address',
-        contact: 'Contact email',
-        website: 'Official website',
-      },
       cta: {
         title: 'Want to move your project forward with us?',
         description:
@@ -685,7 +591,7 @@ export function getMessages(locale: Locale) {
 export function getPageMetadata(locale: Locale, pathname: string) {
   const copy = getMessages(locale);
 
-  if (pathname.startsWith('/qui-som')) {
+  if (pathname.startsWith('/about')) {
     return copy.aboutPage.metadata;
   }
 

@@ -11,12 +11,12 @@ export async function generateMetadata(): Promise<Metadata> {
     title: metadata.title,
     description: metadata.description,
     alternates: {
-      canonical: '/qui-som',
+      canonical: '/about',
     },
     openGraph: {
       title: metadata.title,
       description: metadata.description,
-      url: '/qui-som',
+      url: '/about',
       type: 'website',
     },
   };

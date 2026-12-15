@@ -2,6 +2,9 @@ import type {NextConfig} from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  async redirects() {
+    return [{ source: '/qui-som', destination: '/about', permanent: true }];
+  },
   eslint: {
     ignoreDuringBuilds: true,
   },
