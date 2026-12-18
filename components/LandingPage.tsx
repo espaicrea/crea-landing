@@ -71,8 +71,6 @@ export default function LandingPage({ showcase }: { showcase: React.ReactNode })
         </div>
       </section>
 
-      {showcase}
-
       <section id="about" className="border-b-4 border-black bg-black p-4">
         <div className="bg-white border-4 border-black p-4 mb-4">
           <h2 className="text-3xl font-extrabold uppercase">{copy.about.title}</h2>
@@ -152,6 +150,8 @@ export default function LandingPage({ showcase }: { showcase: React.ReactNode })
           </div>
         </div>
       </section>
+
+      {showcase}
 
       <section id="social" className="grid grid-cols-1 md:grid-cols-2">
         <Link className="block group border-b-4 md:border-b-0 md:border-r-4 border-black bg-white hover:bg-mondrian-blue transition-colors relative h-64 md:h-80" href="https://www.instagram.com/crea.bcn/" target="_blank" rel="noopener noreferrer">

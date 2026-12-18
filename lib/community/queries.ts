@@ -1,5 +1,5 @@
 import { configured, pool, type Database } from "./db";
-import { publicProjectSQL, publicSubmissionSQL } from "./policy";
+import { makerAccessSQL, publicMakerSQL, publicProjectSQL, publicSubmissionSQL } from "./policy";
 import type { Media, Project, Session, Submission, User } from "./types";
 export async function projects(
   user: User | null,
@@ -139,7 +139,7 @@ export async function publicMakers(db?: Database): Promise<User[]> {
   if (!db && !configured()) return [];
   return (
     await (db || pool()).query<User>(
-      `SELECT DISTINCT u.* FROM users u WHERE NOT u.suspended AND (EXISTS(SELECT 1 FROM project_members m JOIN projects p ON p.id=m.project_id WHERE m.user_id=u.id AND ${publicProjectSQL()}) OR EXISTS(SELECT 1 FROM submission_credits c JOIN submissions s ON s.id=c.submission_id JOIN projects p ON p.id=s.project_id WHERE c.user_id=u.id AND ${publicSubmissionSQL()})) ORDER BY u.featured DESC,u.name`,
+      `SELECT DISTINCT u.* FROM users u WHERE ${publicMakerSQL()} ORDER BY u.featured DESC,u.name`,
     )
   ).rows;
 }
@@ -184,7 +184,7 @@ async function findMaker(
       await (db || pool()).query<User>(
         `SELECT u.* FROM users u
          ${column === "h.username" ? "JOIN user_handles h ON h.user_id=u.id" : ""}
-         WHERE ${column}=$1 AND (($3 OR u.id=$2) OR (NOT u.suspended AND (EXISTS(SELECT 1 FROM project_members pm JOIN projects p ON p.id=pm.project_id WHERE pm.user_id=u.id AND ${publicProjectSQL()}) OR EXISTS(SELECT 1 FROM submission_credits c JOIN submissions s ON s.id=c.submission_id JOIN projects p ON p.id=s.project_id WHERE c.user_id=u.id AND ${publicSubmissionSQL()}) OR EXISTS(SELECT 1 FROM project_members a JOIN project_members b ON a.project_id=b.project_id WHERE a.user_id=u.id AND b.user_id=$2))))`,
+         WHERE ${column}=$1 AND ${makerAccessSQL()}`,
         [value, user?.id ?? null, user?.role === "admin"],
       )
     ).rows[0] ?? null

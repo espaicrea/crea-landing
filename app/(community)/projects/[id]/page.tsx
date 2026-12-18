@@ -10,7 +10,7 @@ import {
   submissions,
 } from "@/lib/community/queries";
 import { communityCopy, communityMetadata } from "@/lib/community/locale";
-import { canManageProject } from "@/lib/community/policy";
+import { canIdentifyMaker, canManageProject } from "@/lib/community/policy";
 import {
   Heading,
   State,
@@ -96,12 +96,16 @@ export default async function ProjectPage({
         <section className="community-section">
           <h2>{c.team}</h2>
           <div className="community-team">
-            {members.map((m) => (
-              <Link href={makerPath(m.username)} key={m.id}>
-                {m.name}
-                {m.id === project.owner_id ? ` · ${c.owner}` : ""}
-              </Link>
-            ))}
+            {members.map((m, index) => {
+              const role = m.id === project.owner_id ? ` · ${c.owner}` : "";
+              return canIdentifyMaker(m, user) ? (
+                <Link href={makerPath(m.username)} key={m.id}>
+                  {m.name}{role}
+                </Link>
+              ) : (
+                <span key={index}>{c.privateMaker} {index + 1}{role}</span>
+              );
+            })}
           </div>
           {manage && (
             <details>

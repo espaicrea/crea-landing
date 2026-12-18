@@ -4,7 +4,9 @@ import { makerByUsername, makerWork } from "@/lib/community/queries";
 import { viewer } from "@/lib/community/auth";
 import { makerPath, validHandle } from "@/lib/community/handles";
 import { communityCopy } from "@/lib/community/locale";
-import { Heading, ProjectCard } from "@/components/community/ui";
+import { ProjectCard } from "@/components/community/ui";
+import Avatar from "@/components/community/Avatar";
+import ProfileLinks from "@/components/community/ProfileLinks";
 import SubmissionView from "@/components/community/SubmissionView";
 
 type Props = { params: Promise<{ handle: string }> };
@@ -37,19 +39,17 @@ export default async function MakerPage({ params }: Props) {
   const { own, work } = await makerWork(user.id, current);
   return (
     <>
-      <Heading eyebrow={`@${user.username}`} title={user.name}>
-        <p className="whitespace-pre-wrap">{user.bio}</p>
-        {user.github_login && (
-          <a
-            href={`https://github.com/${user.github_login}`}
-            className="community-button"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            GitHub
-          </a>
-        )}
-      </Heading>
+      <header className="community-hero">
+        <div className="maker-heading">
+          <Avatar src={user.avatar_id ? `/api/media/${user.avatar_id}` : undefined} name={user.name} size={136} />
+          <div className="min-w-0">
+            <p className="community-eyebrow break-all">@{user.username}</p>
+            <h1>{user.name}</h1>
+          </div>
+        </div>
+        {user.bio && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{user.bio}</p>}
+        <ProfileLinks user={user} c={c} />
+      </header>
       {own.length > 0 && (
         <section className="community-section">
           <h2>{c.makerProjects}</h2>

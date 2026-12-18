@@ -63,6 +63,12 @@ export async function communityAction(
   let removedImages: string[] = [];
   let images: Awaited<ReturnType<typeof prepareImages>> = [];
   try {
+    if (action === "profile") {
+      const file = form.get("avatar");
+      if (file instanceof File && file.size > 0) {
+        images = await prepareImages([file], "", "avatar");
+      }
+    }
     if (action === "project") {
       const file = form.get("banner");
       if (file instanceof File && file.size > 0) {
@@ -82,7 +88,7 @@ export async function communityAction(
     await transaction(async (db) => {
       const current = (
         await db.query<User>(
-          "SELECT * FROM users WHERE id=$1 AND NOT suspended FOR SHARE",
+          `SELECT * FROM users WHERE id=$1 AND NOT suspended FOR ${action === "profile" ? "UPDATE" : "SHARE"}`,
           [user.id],
         )
       ).rows[0];
@@ -96,7 +102,6 @@ export async function communityAction(
           const result = action === "project"
             ? await service.saveProject(db, current, data, images[0]?.id)
             : await service.saveSubmission(db, current, data, images);
-          if (images.length) await writeImages(images);
           removedImages = result.removedImages;
           destination = `/projects/${result.projectId}`;
           break;
@@ -123,12 +128,16 @@ export async function communityAction(
         case "user":
           await service.manageUser(db, current, data);
           break;
+        case "delete_user":
+          removedImages = await service.deleteUser(db, current, data);
+          break;
         case "profile":
-          await service.saveProfile(db, current, data);
+          removedImages = await service.saveProfile(db, current, data, images[0]?.id);
           break;
         default:
           throw new DomainError("invalid");
       }
+      if (images.length) await writeImages(images);
     });
   } catch (error) {
     await discardImages(images.map((i) => i.id));

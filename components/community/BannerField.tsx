@@ -1,37 +1,19 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useImagePreview } from "@/hooks/use-image-preview";
 import { useLanguage } from "@/components/LanguageProvider";
 import { dictionary } from "@/lib/community/i18n";
 
 export default function BannerField({ id, alt }: { id?: string | null; alt?: string }) {
   const { locale } = useLanguage();
   const c = dictionary(locale);
-  const [preview, setPreview] = useState("");
-  const [remove, setRemove] = useState(false);
-  useEffect(() => {
-    return () => { if (preview) URL.revokeObjectURL(preview); };
-  }, [preview]);
-  const src = preview || (id && !remove ? `/api/media/${id}` : "");
+  const { src, preview, remove, setRemove, fileProps } = useImagePreview(id, c.imageError);
   return (
     <div className="grid min-w-0 gap-3">
       <label className="community-field">
         <span>{c.banner} ({c.optional})</span>
-        <input
-          type="file"
-          name="banner"
-          accept="image/jpeg,image/png,image/webp"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            const invalid = file && (file.size > 5 * 1024 * 1024 ||
-              !["image/jpeg", "image/png", "image/webp"].includes(file.type));
-            event.target.setCustomValidity(invalid ? c.imageError : "");
-            if (invalid) event.target.reportValidity();
-            setPreview(file && !invalid ? URL.createObjectURL(file) : "");
-            setRemove(false);
-          }}
-        />
+        <input name="banner" {...fileProps} />
         <small>{c.bannerHint}</small>
       </label>
       {src && (

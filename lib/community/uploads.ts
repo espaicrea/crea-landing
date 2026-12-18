@@ -8,7 +8,7 @@ export const mediaPath = (id: string) =>
     process.env.UPLOAD_DIR || path.join(process.cwd(), "data", "uploads"),
     `${id}.jpg`,
   );
-export async function prepareImages(files: File[], alt: string) {
+export async function prepareImages(files: File[], alt: string, kind: "photo" | "avatar" = "photo") {
   if (files.length > 6) throw new DomainError("tooManyImages");
   const images: { id: string; alt: string; bytes: Buffer }[] = [];
   for (const file of files) {
@@ -28,7 +28,7 @@ export async function prepareImages(files: File[], alt: string) {
         throw new Error("Unsupported format");
       const bytes = await image
         .rotate()
-        .resize({
+        .resize(kind === "avatar" ? { width: 512, height: 512, fit: "cover" } : {
           width: 2000,
           height: 2000,
           fit: "inside",

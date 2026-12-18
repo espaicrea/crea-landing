@@ -9,7 +9,7 @@ import {
   projects,
 } from "@/lib/community/queries";
 import { communityCopy, communityMetadata } from "@/lib/community/locale";
-import { Heading, StatsGrid, ReportLinks } from "@/components/community/ui";
+import { Heading, StatsGrid, ReportLinks, ProjectForm } from "@/components/community/ui";
 import SubmissionView from "@/components/community/SubmissionView";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
@@ -93,12 +93,7 @@ export default async function SessionPage({
             ) : (
               <>
                 <p>{c.projectRequired}</p>
-                <Link
-                  href="/dashboard#new-project"
-                  className="community-button"
-                >
-                  {c.newProject}
-                </Link>
+                <ProjectForm c={c} />
               </>
             )}
           </details>

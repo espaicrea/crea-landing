@@ -11,7 +11,9 @@ import {
   Field,
 } from "@/components/community/ui";
 import ActionForm from "@/components/community/ActionForm";
+import ProfileVisibility from "@/components/community/ProfileVisibility";
 import AccountSettings from "./AccountSettings";
+import { AvatarField, SocialFields } from "./ProfileFields";
 
 export async function generateMetadata() {
   return communityMetadata("dashboard");
@@ -43,7 +45,10 @@ export default async function DashboardPage({
         </a>
       </Heading>
       <section className="community-section">
-        <h2>{c.projects}</h2>
+        <div className="project-list-heading">
+          <h2>{c.projects}</h2>
+          <ProjectForm c={c} />
+        </div>
         {list.length ? (
           <div className="community-grid">
             {list.map((p) => (
@@ -54,33 +59,42 @@ export default async function DashboardPage({
           <p>{c.noProjects}</p>
         )}
       </section>
-      <div className="community-split">
-        <section className="community-section" id="new-project">
-          <h2>{c.newProject}</h2>
-          <ProjectForm c={c} />
-        </section>
-        <section className="community-section">
-          <h2>{c.profile}</h2>
-          <ActionForm action="profile">
-            <Field label={c.name}>
-              <input
-                name="name"
-                required
-                maxLength={100}
-                defaultValue={user.name}
+      <section className="community-section" id="profile">
+        <h2>{c.profile}</h2>
+        <ActionForm action="profile">
+          <div className="profile-columns">
+            <div className="grid min-w-0 content-start gap-5">
+              <AvatarField
+                key={`avatar-${user.avatar_id}`}
+                id={user.avatar_id}
+                name={user.name}
               />
-            </Field>
-            <Field label={c.bio}>
-              <textarea
-                name="bio"
-                maxLength={2000}
-                rows={4}
-                defaultValue={user.bio}
-              />
-            </Field>
-          </ActionForm>
-        </section>
-      </div>
+              <ProfileVisibility initial={user.profile_visibility} />
+              <Field label={c.name}>
+                <input
+                  name="name"
+                  required
+                  maxLength={100}
+                  defaultValue={user.name}
+                />
+              </Field>
+              <Field label={c.bio}>
+                <textarea
+                  name="bio"
+                  maxLength={2000}
+                  rows={4}
+                  defaultValue={user.bio}
+                />
+              </Field>
+            </div>
+            <SocialFields
+              key={`links-${user.github_login}`}
+              links={user.social_links}
+              githubLogin={user.github_login}
+            />
+          </div>
+        </ActionForm>
+      </section>
       <AccountSettings user={user} c={c} params={await searchParams} />
     </>
   );

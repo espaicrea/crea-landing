@@ -55,7 +55,7 @@ export default async function AccountSettings({
         </p>
       )}
       <p className="mb-6 font-bold break-all">
-        {local ? c.localEnabled : c.githubOnly}
+        {local ? c.creaAccount : c.githubOnly}
         {user.github_login && <> · GitHub @{user.github_login}</>}
       </p>
       {!local && !verified ? (

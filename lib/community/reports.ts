@@ -11,6 +11,7 @@ import {
 } from "./queries";
 import type { Key } from "./i18n";
 import { markdownText } from "./markdown";
+import { canIdentifyMaker } from "./policy";
 export type Report = Awaited<ReturnType<typeof reportData>>;
 export async function reportData(
   db: Database,
@@ -31,7 +32,9 @@ export async function reportData(
       body: markdownText(s.body),
       project_title: s.project_title || "",
       session_id: s.session_id,
-      people: (await credits(s.id, db)).map((u) => u.name),
+      people: (await credits(s.id, db))
+        .filter((u) => canIdentifyMaker(u, null))
+        .map((u) => u.name),
       photos: await media(s.id, db),
     })),
   );
@@ -212,7 +215,7 @@ export async function renderReport(
       heading(update.project_title);
       paragraph(update.title, 13);
       paragraph(update.body);
-      paragraph(`${c.credited}: ${update.people.join(", ")}`, 10);
+      if (update.people.length) paragraph(`${c.credited}: ${update.people.join(", ")}`, 10);
       if (loadPhoto)
         for (const photo of update.photos) {
           const bytes = await loadPhoto(photo.id),

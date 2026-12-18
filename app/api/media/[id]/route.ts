@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { viewer } from "@/lib/community/auth";
 import { configured, pool } from "@/lib/community/db";
-import { publicProjectSQL, publicSubmissionSQL } from "@/lib/community/policy";
+import { makerAccessSQL, publicProjectSQL, publicSubmissionSQL } from "@/lib/community/policy";
 import { mediaPath } from "@/lib/community/uploads";
 export async function GET(
   _request: Request,
@@ -16,7 +16,9 @@ export async function GET(
     SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2
   )`;
   const result = await pool().query(
-    `SELECT p.id FROM projects p
+    `SELECT u.id FROM users u WHERE u.avatar_id=$1 AND ${makerAccessSQL()}
+     UNION ALL
+     SELECT p.id FROM projects p
      WHERE p.banner_id=$1 AND (${publicProjectSQL()} OR ${memberAccess})
      UNION ALL
      SELECT m.id FROM media m JOIN submissions s ON s.id=m.submission_id

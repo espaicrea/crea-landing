@@ -1,5 +1,7 @@
 import Image from "next/image";
 import BannerField from "./BannerField";
+import NewProjectDialog from "./NewProjectDialog";
+import Avatar from "./Avatar";
 import FormattedText from "./FormattedText";
 import FormattingField from "./FormattingField";
 import Link from "next/link";
@@ -145,10 +147,13 @@ export function MakerCard({ user }: { user: User }) {
   return (
     <article className="community-card">
       <div className="community-card-body">
-        <h3>
-          <Link href={makerPath(user.username)}>{user.name}</Link>
-        </h3>
-        <p className="font-bold">@{user.username}</p>
+        <Link className="flex items-center gap-4" href={makerPath(user.username)}>
+          <Avatar src={user.avatar_id ? `/api/media/${user.avatar_id}` : undefined} name={user.name} />
+          <div className="min-w-0">
+            <h3>{user.name}</h3>
+            <p className="font-bold break-all">@{user.username}</p>
+          </div>
+        </Link>
         <p className="line-clamp-3 whitespace-pre-line">{user.bio}</p>
       </div>
     </article>
@@ -198,18 +203,8 @@ export function ProjectForm({
   users?: User[];
   c: Copy;
 }) {
-  return (
-    <ActionForm
-      key={project?.version}
-      action="project"
-      label={project ? c.save : c.newProject}
-    >
-      {project && (
-        <>
-          <Hidden name="record_id" value={project.id} />
-          <Hidden name="version" value={project.version} />
-        </>
-      )}
+  const basics = (
+    <>
       {!project && users && (
         <Field label={c.owner}>
           <select name="owner_id" required>
@@ -239,11 +234,15 @@ export function ProjectForm({
         rows={5}
         defaultValue={project?.description}
       />
+    </>
+  );
+  const details = (
+    <>
       <BannerField id={project?.banner_id} alt={project?.banner_alt} />
       <FormattingField
         label={`${c.writeup} (${c.optional})`}
         name="writeup"
-        rows={10}
+        rows={project ? 10 : 6}
         maxLength={50000}
         defaultValue={project?.writeup}
       />
@@ -255,7 +254,17 @@ export function ProjectForm({
           defaultValue={project?.repo_url}
         />
       </Field>
-      <Visibility value={project?.visibility} c={c} />
+    </>
+  );
+  if (!project) return <NewProjectDialog basics={basics} details={details} />;
+
+  return (
+    <ActionForm key={project.version} action="project" label={c.save}>
+      <Hidden name="record_id" value={project.id} />
+      <Hidden name="version" value={project.version} />
+      {basics}
+      {details}
+      <Visibility value={project.visibility} c={c} />
       <p className="community-hint">{c.reviewHint}</p>
     </ActionForm>
   );

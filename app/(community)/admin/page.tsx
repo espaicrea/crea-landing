@@ -43,7 +43,7 @@ export default async function AdminPage() {
       submissions(user),
       sessions(),
       stats(true),
-      pool().query<User>("SELECT * FROM users ORDER BY created_at DESC"),
+      pool().query<User>("SELECT * FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC"),
     ]);
   const people = userResult.rows,
     pendingProjects = allProjects.filter(
@@ -133,11 +133,10 @@ export default async function AdminPage() {
         ))}
       </section>
       <section className="community-section">
-        <h2>{c.allProjects}</h2>
-        <details>
-          <summary>{c.newProject}</summary>
+        <div className="project-list-heading">
+          <h2>{c.allProjects}</h2>
           <ProjectForm users={people} c={c} />
-        </details>
+        </div>
         {allProjects.map((p) => (
           <details key={p.id}>
             <summary>
@@ -183,7 +182,7 @@ export default async function AdminPage() {
           <details key={u.id}>
             <summary>
               {u.name} (@{u.username}) · {c[u.role]} ·{" "}
-              {u.suspended ? c.suspended : c.active}
+              {u.suspended ? c.banned : c.active}
             </summary>
             <Link
               className="community-button secondary mb-4"
@@ -203,15 +202,20 @@ export default async function AdminPage() {
                     </select>
                   </Field>
                   <label className="community-check">
-                    <input
-                      name="suspended"
-                      type="checkbox"
-                      value="yes"
-                      defaultChecked={u.suspended}
-                    />
+                    <input name="suspended" type="checkbox" value="yes" defaultChecked={u.suspended} />
                     {c.suspended}
                   </label>
                 </ActionForm>
+                <details>
+                  <summary>{c.deleteUser}</summary>
+                  <ActionForm action="delete_user" label={c.deleteUser}>
+                    <Hidden name="record_id" value={u.id} />
+                    <p>{c.deleteUserHint}</p>
+                    <Field label={c.confirmDeleteUser} hint={u.username}>
+                      <input name="confirm_username" required autoComplete="off" maxLength={39} />
+                    </Field>
+                  </ActionForm>
+                </details>
               </div>
             )}
           </details>

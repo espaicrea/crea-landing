@@ -10,7 +10,7 @@ Use Node.js 24 and Bun 1.4+ to install the locked dependencies. If Bun is unavai
 
 Run `npm run dev:local` after installing dependencies. This runs migrations automatically, starts the site at `http://localhost:3000` and stores data under `data/community-dev` and `data/community-dev-uploads`. The PGlite server listens on loopback port 55432 and is for trusted local development only. Stop with Ctrl+C before starting another instance.
 
-Select **Apunta't-hi** in the header, then **Crea un compte** to register with a username and password. This works without GitHub credentials. To also offer GitHub sign-in, set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in the ignored file `.env.community.local` and restart. See steps 3 and 4 below for the callback and optional admin configuration.
+Select **Inicia sessió** in the header, then **Crea un compte [crea]** to register with a username and password. This works without GitHub credentials. To also offer GitHub sign-in, set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in the ignored file `.env.community.local` and restart. See steps 3 and 4 below for the callback and optional admin configuration.
 
 ### Using a separate PostgreSQL 17 server
 
@@ -27,21 +27,33 @@ The existing landing page and empty community pages work without database config
 
 Maker profiles use the lowercase community handle at `/{handle}`. A handle that matches a reserved route uses `/@{handle}`, for example `/@admin`. Older `/makers/{uuid}` links redirect to the current handle after the same visibility check. Add new top-level route names to `lib/community/handles.ts`.
 
-Go to **My workspace → Account settings** to change your community username independently of your GitHub login and display name. The new handle is used for local sign-in and team invitations. Previous handles remain reserved for the same account and redirect to the current profile. A rename keeps all roles, projects, team memberships and credits.
+New profiles start **Public**, including accounts created through GitHub. After signing in, use **My workspace → My profile** to switch to **Private**. The migration preserves existing visibility settings.
 
-GitHub-only users can set a local password or rename their account within 10 minutes of GitHub sign-in. Older sessions prompt for verification with the same GitHub account. Adding a password enables both sign-in methods on the existing account. Once set, the current password is required for account changes. Saving a password or disconnecting GitHub signs out other sessions.
+Only the account holder and admins can view a private profile, its links and its picture. Other people, including teammates, see an anonymous label in team lists and credits. Private makers can still join teams, publish projects and contribute updates. Their work retains its own visibility and counts toward aggregate statistics. PDF exports omit their names from credits. Text and photos you publish yourself can still identify you.
+
+With **Public** selected, your profile appears in the Makers directory as soon as your account is created.
+
+Go to **My workspace → My profile** to upload or remove a profile picture and edit links to a personal website, Instagram, GitHub, LinkedIn, X / Twitter, Bluesky and Discord. Enter a profile URL or handle. Discord accepts a profile URL, numeric user ID or invitation link. A linked GitHub account supplies its own profile link automatically. Pictures and links follow the profile’s visibility. Pictures are cropped to a 512 × 512 square and stored with the other uploads.
+
+Go to **My workspace → Account settings** to change your community username independently of your GitHub login and display name. The new handle is used for password sign-in and team invitations. Previous handles remain reserved for the same account and redirect to the current profile. A rename keeps all roles, projects, team memberships and credits.
+
+GitHub-only users can create a password or rename their account within 10 minutes of GitHub sign-in. Older sessions prompt for verification with the same GitHub account. Adding a password enables both sign-in methods on the existing account. Once set, the current password is required for account changes. Saving a password or disconnecting GitHub signs out other sessions.
 
 To switch to local-only access, confirm **Disconnect GitHub** with your password. This removes the GitHub identity and profile link. The app keeps an unlinked hash of the GitHub ID to prevent accidental re-registration or a second bootstrap admin account. There is no self-service reconnection.
 
-Local accounts use lowercase community usernames and 15–128 character passwords. PostgreSQL stores salted scrypt hashes separately from profiles. Sign-in and registration each allow 10 attempts per username in 10 minutes. A successful sign-in clears the username’s sign-in counter. The example Nginx configuration overwrites `X-Real-IP` to enable an additional limit of 60 attempts per address in 10 minutes. There is no email recovery flow.
+[crea] accounts use lowercase community usernames and 15–128 character passwords. PostgreSQL stores salted scrypt hashes separately from profiles. Sign-in and registration each allow 10 attempts per username in 10 minutes. A successful sign-in clears the username’s sign-in counter. The example Nginx configuration overwrites `X-Real-IP` to enable an additional limit of 60 attempts per address in 10 minutes. There is no email recovery flow.
 
 GitHub sign-in uses OAuth state, PKCE and the `read:user` scope. The server discards GitHub access tokens after identity verification. If a username is taken, the GitHub account gets a distinct community handle ending in a dot and its numeric GitHub ID. Both login methods use the same opaque, hashed database sessions with a 30-day expiry.
 
-New local accounts start as makers. For a local-only installation, register the first administrator, verify their account ID, then run the following as the database operator with the verified UUID. Once an admin exists, manage roles from the admin page.
+New [crea] accounts start as makers. For a local-only installation, register the first administrator, verify their account ID, then run the following as the database operator with the verified UUID. Once an admin exists, manage roles from the admin page.
 
 ```sql
 UPDATE users SET role = 'admin' WHERE id = '<verified-uuid>' AND github_id IS NULL;
 ```
+
+## Creating a project
+
+Choose **Create a project** in My workspace or Projects. Enter a title and short description, optionally add a banner, full write-up and project link, then choose who can see it. Projects start with **Public** selected. Public projects go to the moderation queue. Closing and reopening the dialog on the same page keeps your draft, including the selected image. Leaving or reloading the page clears it.
 
 ## Product rules
 
@@ -50,7 +62,7 @@ UPDATE users SET role = 'admin' WHERE id = '<verified-uuid>' AND github_id IS NU
 - Public content enters a moderation queue. Editing content or changing a team resets the affected record to pending and removes project featuring. The previous public version is hidden until reapproval. Review forms use version checks to avoid approving content that changed during review. Admins can also hide content with a review decision.
 - Every update credits at least one registered project teammate. There is one editable update per project per session. Teammates can contribute to anyone's project after the owner adds them.
 - Admins create sessions, including past sessions, and explicitly open/close new submissions. Closing prevents new submissions even by admins; reopen for historical backfill. Existing updates can still be edited and reviewed. A closed session does not hide its archive.
-- Admins can create projects on behalf of existing makers and submit to those projects with the relevant team credits. The audit trail records the acting admin. Admins can edit sessions, manage roles, suspend accounts, and select featured projects/makers. Users cannot demote or suspend themselves.
+- Admins can create projects on behalf of existing makers and submit to those projects with the relevant team credits. The audit trail records the acting admin. Admins can edit sessions, manage roles, ban or delete accounts, and select featured projects and makers. Banning hides profiles and revokes sessions. Deleting removes profile data and access credentials while keeping projects, updates and anonymous credits. Admins cannot demote, ban or delete themselves.
 - Luma remains the registration destination. Admins enter event URLs, attendance, and registration counts manually. There is no paid Luma integration. Internal session notes never appear publicly or in reports.
 - Landing-page project, submission, and maker counts include approved public work only. Makers are distinct registered teammates on approved public projects or credited on approved public updates. Per-session maker counts use credited contributors. Public project counts include approved projects even before their first update; per-session counts require an approved update. Empty showcase sections remain hidden.
 - Attendance totals count **visits**, not unique people. Registration totals likewise count registrations. Unknown values remain null; zero means a recorded zero. Reports show coverage so incomplete attendance data is visible.
@@ -87,7 +99,7 @@ cd ~/crea-landing
 bash deploy/vps.sh init https://espaicrea.cat
 ```
 
-`init` creates a private `.env` with a random database password and refuses to overwrite an existing file. Local accounts work immediately after deployment. For GitHub sign-in, edit the VPS `.env` and supply both OAuth credentials. Register the callback at `https://espaicrea.cat/api/auth/callback` using the same origin as `APP_URL`. Set optional numeric `ADMIN_GITHUB_IDS` before first sign-in.
+`init` creates a private `.env` with a random database password and refuses to overwrite an existing file. [crea] accounts work immediately after deployment. For GitHub sign-in, edit the VPS `.env` and supply both OAuth credentials. Register the callback at `https://espaicrea.cat/api/auth/callback` using the same origin as `APP_URL`. Set optional numeric `ADMIN_GITHUB_IDS` before first sign-in.
 
 ```sh
 bash deploy/vps.sh deploy

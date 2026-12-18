@@ -1,6 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { makerPath } from "@/lib/community/handles";
+import { viewer } from "@/lib/community/auth";
+import { canIdentifyMaker } from "@/lib/community/policy";
 import { credits, media } from "@/lib/community/queries";
 import type { Session, Submission, User } from "@/lib/community/types";
 import ActionForm from "./ActionForm";
@@ -31,6 +33,7 @@ export async function SubmissionForm({
   preferredSession?: string;
   currentUser: string;
 }) {
+  const current = await viewer();
   const selected = submission
     ? await credits(submission.id)
     : team.filter((u) => u.id === currentUser);
@@ -82,7 +85,7 @@ export async function SubmissionForm({
       <fieldset className="community-credit-box">
         <legend>{c.credits}</legend>
         <p className="community-hint">{c.creditsHint}</p>
-        {team.map((u) => (
+        {team.map((u, index) => (
           <label key={u.id} className="community-check">
             <input
               name="credits"
@@ -90,7 +93,9 @@ export async function SubmissionForm({
               value={u.id}
               defaultChecked={selected.some((m) => m.id === u.id)}
             />
-            {u.name} (@{u.username})
+            {canIdentifyMaker(u, current)
+              ? `${u.name} (@${u.username})`
+              : `${c.privateMaker} ${index + 1}`}
           </label>
         ))}
       </fieldset>
@@ -135,9 +140,10 @@ export default async function SubmissionView({
   team?: User[];
   sessions?: Session[];
 }) {
-  const [people, photos] = await Promise.all([
+  const [people, photos, current] = await Promise.all([
     credits(submission.id),
     media(submission.id),
+    viewer(),
   ]);
   return (
     <article id={`update-${submission.id}`} className="community-update">
@@ -175,9 +181,11 @@ export default async function SubmissionView({
         <p className="font-bold">
           {c.credited}:{" "}
           {people.map((u, i) => (
-            <span key={u.id}>
+            <span key={i}>
               {i > 0 ? ", " : ""}
-              <Link href={makerPath(u.username)}>{u.name}</Link>
+              {canIdentifyMaker(u, current)
+                ? <Link href={makerPath(u.username)}>{u.name}</Link>
+                : c.privateMaker}
             </span>
           ))}
         </p>

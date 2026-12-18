@@ -1,3 +1,5 @@
+import type { SocialLinks } from "./social";
+
 export type Visibility = "public" | "private";
 export type Status = "pending" | "approved" | "rejected";
 export type User = {
@@ -7,9 +9,13 @@ export type User = {
   username: string;
   name: string;
   bio: string;
+  profile_visibility: Visibility;
+  avatar_id: string | null;
+  social_links: SocialLinks;
   role: "maker" | "admin";
   featured: boolean;
   suspended: boolean;
+  deleted_at: Date | null;
 };
 export type Project = {
   id: string;
@@ -62,6 +68,8 @@ export class DomainError extends Error {
       | "invalid"
       | "conflict"
       | "memberMissing"
+      | "invalidSocial"
+      | "confirmDeleteUser"
       | "imageError"
       | "tooManyImages",
   ) {

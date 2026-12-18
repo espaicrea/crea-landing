@@ -31,9 +31,9 @@ export default function ActionForm({
       action={submit}
       className="community-form"
       aria-busy={pending}
-      onSubmit={action === "project" || action === "submission" ? (event) => {
+      onSubmit={action === "project" || action === "submission" || action === "profile" ? (event) => {
         // React resets uncontrolled inputs even when the server returns a validation error.
-        // Dispatch manually to keep the draft until a successful save redirects.
+        // Dispatch manually to preserve the draft on validation errors.
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         startTransition(() => submit(data));

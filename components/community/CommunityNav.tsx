@@ -25,7 +25,7 @@ export default function CommunityNav({ admin }: { admin: boolean }) {
           {l.label}
         </Link>
       ))}
-      <LanguageSwitcher className="border-0 ml-auto" />
+      <LanguageSwitcher className="border-0 min-[851px]:border-l-4 ml-auto" />
     </nav>
   );
 }

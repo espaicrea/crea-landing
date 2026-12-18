@@ -2,7 +2,7 @@ import Link from "next/link";
 import { viewer } from "@/lib/community/auth";
 import { projects } from "@/lib/community/queries";
 import { communityCopy, communityMetadata } from "@/lib/community/locale";
-import { Heading, ProjectCard } from "@/components/community/ui";
+import { Heading, ProjectCard, ProjectForm } from "@/components/community/ui";
 
 export async function generateMetadata() {
   return communityMetadata("projects");
@@ -15,12 +15,13 @@ export default async function ProjectsPage() {
     <>
       <Heading eyebrow={c.community} title={c.intro}>
         <p>{c.introBody}</p>
-        <Link
-          className="community-button"
-          href={user ? "/dashboard#new-project" : "/login"}
-        >
-          {c.newProject}
-        </Link>
+        {user ? (
+          <ProjectForm c={c} />
+        ) : (
+          <Link className="community-button" href="/login">
+            {c.newProject}
+          </Link>
+        )}
       </Heading>
       <section className="community-section">
         <h2>{c.projects}</h2>

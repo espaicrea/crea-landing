@@ -26,9 +26,13 @@ const maker = (role: "maker" | "admin" = "maker"): User => ({
   username: `u${randomUUID().slice(0, 8)}`,
   name: "Maker",
   bio: "",
+  profile_visibility: "public",
+  avatar_id: null,
+  social_links: {},
   role,
   featured: false,
   suspended: false,
+  deleted_at: null,
 });
 let owner: User,
   member: User,
@@ -107,8 +111,8 @@ beforeEach(async () => {
   ];
   for (const u of [owner, member, stranger, admin])
     await db.query(
-      "INSERT INTO users(id,github_id,username,name,role) VALUES($1,$2,$3,$4,$5)",
-      [u.id, u.github_id, u.username, u.name, u.role],
+      "INSERT INTO users(id,github_id,username,name,role,profile_visibility) VALUES($1,$2,$3,$4,$5,$6)",
+      [u.id, u.github_id, u.username, u.name, u.role, u.profile_visibility],
     );
   sessionId = await service.saveSession(db, admin, {
     number: 14,
@@ -143,10 +147,12 @@ test("local credentials stay separate from profiles and GitHub identities", asyn
   form.set("password", password);
   assert.deepEqual(await authenticateLocal(db, form), { error: "passwordMismatch" });
   form.set("confirmPassword", password);
+  form.set("profile_visibility", "private");
   const result = await authenticateLocal(db, form);
   assert.ok("userId" in result);
   const user = (await db.query<User>("SELECT * FROM users WHERE id=$1", [result.userId])).rows[0];
   assert.equal(user.username, "maker_24");
+  assert.equal(user.profile_visibility, "public");
   assert.equal(user.role, "maker");
   assert.equal(user.github_id, null);
   assert.ok(!("password_hash" in user));
@@ -155,6 +161,7 @@ test("local credentials stay separate from profiles and GitHub identities", asyn
   assert.ok(!rows[0].password_hash.includes(password));
   await service.changeMember(db, owner, { project_id: projectId, username: "@MAKER_24" });
   assert.equal((await q.makerById(user.id, owner, db))?.username, user.username);
+  assert.ok((await q.team(projectId, db)).some((member) => member.id === user.id));
   for (const username of ["MAKER_24", admin.username]) {
     form.set("username", username);
     assert.deepEqual(await authenticateLocal(db, form), { error: "usernameTaken" });
@@ -189,7 +196,7 @@ test("GitHub makers can rename, add a password and disconnect on the same accoun
   await assert.rejects(change({...rename,username: member.username}), usernameConflict);
   assert.equal(await change(rename), null);
   assert.equal((await q.makerByUsername(owner.username, owner, db))?.username, "new_name");
-  assert.equal(await q.makerByUsername(owner.username, null, db), null);
+  assert.equal((await q.makerByUsername(owner.username, null, db))?.username, "new_name");
   assert.equal((await q.makerByUsername("new_name", owner, db))?.id, owner.id);
   await assert.rejects(db.query("UPDATE users SET username=$1 WHERE id=$2", [owner.username,member.id]), usernameConflict);
   assert.equal(await change({...add,confirmPassword: "different"}), "passwordMismatch");
@@ -559,13 +566,43 @@ test("images are decoded, resized and stripped of metadata; invalid uploads fail
   );
 });
 
+test("private makers can contribute without exposing their identity to teammates or the public", async () => {
+  const data = { name: "Private contributor", bio: "Private bio", profile_visibility: "private" };
+  await service.saveProfile(db, member, data);
+  await db.query("UPDATE users SET featured=true, username='changed_handle' WHERE id=$1", [member.id]);
+  const update = await createUpdate(member);
+  await approveProject();
+  await approveUpdate(update);
+  assert.equal((await q.submissions(null, {}, db)).length, 1);
+  assert.ok((await q.credits(update.id, db)).some((u) => u.id === member.id));
+  assert.equal((await q.publicMakers(db)).some((u) => u.id === member.id), false);
+  for (const viewer of [null, stranger, owner]) {
+    assert.equal(await q.makerById(member.id, viewer, db), null);
+    assert.equal(await q.makerByUsername("changed_handle", viewer, db), null);
+    assert.equal(await q.makerByUsername(member.username, viewer, db), null);
+  }
+  for (const viewer of [member, admin]) {
+    assert.equal((await q.makerById(member.id, viewer, db))?.bio, data.bio);
+    assert.equal((await q.makerByUsername(member.username, viewer, db))?.id, member.id);
+  }
+  for (const internal of [false, true]) {
+    const report = await reportData(db, internal, sessionId);
+    assert.deepEqual(report.updates[0].people, [owner.name]);
+  }
+  await assert.rejects(service.saveProfile(db, member, {...data, profile_visibility: "other"}), {code: "invalid"});
+  await service.saveProfile(db, member, {name: data.name, bio: "New bio"});
+  assert.equal(await q.makerById(member.id, owner, db), null);
+  await service.saveProfile(db, member, {...data, profile_visibility: "public"});
+  assert.equal((await q.makerById(member.id, null, db))?.name, data.name);
+});
+
 test("maker profiles expose private work only to teammates and admins", async () => {
-  assert.equal(await q.makerByUsername(member.username, null, db), null);
-  assert.equal(await q.makerByUsername(member.username, stranger, db), null);
+  assert.equal((await q.makerByUsername(member.username, null, db))?.id, member.id);
+  assert.equal((await q.makerByUsername(member.username, stranger, db))?.id, member.id);
   assert.equal((await q.makerByUsername(member.username.toUpperCase(), owner, db))?.id, member.id);
   assert.equal((await q.makerByUsername(member.username, admin, db))?.id, member.id);
-  assert.equal(await q.makerById(member.id, null, db), null);
-  assert.equal(await q.makerById(member.id, stranger, db), null);
+  assert.equal((await q.makerById(member.id, null, db))?.id, member.id);
+  assert.equal((await q.makerById(member.id, stranger, db))?.id, member.id);
   assert.equal((await q.makerById(member.id, owner, db))?.id, member.id);
   await createUpdate();
   assert.equal((await q.makerWork(member.id, null, db)).own.length, 0);
@@ -589,4 +626,59 @@ test("photo removal returns only files attached to the edited update", async () 
   });
   assert.deepEqual(result.removedImages, [attached]);
   assert.equal((await q.media(s.id, db)).length, 0);
+});
+
+test("linked GitHub identity takes precedence and avatar changes only remove the previous file", async () => {
+  const avatar = randomUUID();
+  const data = {
+    name: "Profile", bio: "Hello", github: "other-account",
+    website: "maker.example.org", instagram: "@example",
+    avatar_id: randomUUID(),
+  };
+  assert.deepEqual(await service.saveProfile(db, owner, data, avatar), []);
+  const saved = await q.makerById(owner.id, owner, db);
+  assert.ok(saved);
+  assert.equal(saved.avatar_id, avatar);
+  assert.deepEqual(saved.social_links, {
+    website: "https://maker.example.org/",
+    instagram: "https://instagram.com/example",
+  });
+  assert.equal(saved.github_id, owner.github_id);
+  await assert.rejects(service.saveProfile(db, saved, { ...data, website: "javascript:alert(1)" }), {code: "invalidSocial"});
+  assert.deepEqual(await service.saveProfile(db, saved, { ...data, instagram: "", remove_avatar: "yes" }), [avatar]);
+  const cleared = await q.makerById(owner.id, owner, db);
+  assert.equal(cleared?.avatar_id, null);
+  assert.deepEqual(cleared?.social_links, { website: "https://maker.example.org/" });
+});
+
+test("admins can ban and delete accounts while preserving shared work and credits", async () => {
+  const avatar = randomUUID();
+  await service.saveProfile(db, owner, {
+    name: "Original maker", bio: "Personal information", website: "https://example.com",
+  }, avatar);
+  const update = await createUpdate();
+  await db.query("INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES('ban-token',$1,now()+interval '1 day')", [owner.id]);
+  await db.query("INSERT INTO local_credentials(user_id,password_hash) VALUES($1,'test-hash')", [owner.id]);
+
+  const confirmation = { id: owner.id, confirm_username: owner.username };
+  await assert.rejects(service.deleteUser(db, stranger, confirmation), { code: "forbidden" });
+  await assert.rejects(service.deleteUser(db, admin, { id: admin.id, confirm_username: admin.username }), { code: "forbidden" });
+  await assert.rejects(service.deleteUser(db, admin, { id: owner.id, confirm_username: "wrong-name" }), { code: "confirmDeleteUser" });
+
+  await service.manageUser(db, admin, { id: owner.id, role: "maker", suspended: "yes" });
+  assert.equal(await q.makerById(owner.id, null, db), null);
+  assert.equal((await db.query("SELECT 1 FROM auth_sessions WHERE user_id=$1", [owner.id])).rows.length, 0);
+  await service.manageUser(db, admin, { id: owner.id, role: "maker" });
+  assert.equal((await q.makerById(owner.id, null, db))?.id, owner.id);
+
+  assert.deepEqual(await tx(() => service.deleteUser(db, admin, confirmation)), [avatar]);
+  assert.equal(await q.makerById(owner.id, admin, db), null);
+  assert.equal(await q.makerByUsername(owner.username, null, db), null);
+  const { rows: [deleted] } = await db.query<User>("SELECT * FROM users WHERE id=$1", [owner.id]);
+  assert.ok(deleted.deleted_at);
+  assert.deepEqual([deleted.github_id, deleted.avatar_id, deleted.bio, deleted.social_links], [null, null, "", {}]);
+  assert.equal((await db.query("SELECT 1 FROM local_credentials WHERE user_id=$1", [owner.id])).rows.length, 0);
+  assert.equal((await q.projectById(projectId, admin, db))?.owner_id, owner.id);
+  assert.ok((await q.credits(update.id, db)).some((credit) => credit.id === owner.id));
+  await assert.rejects(service.manageUser(db, admin, { id: owner.id, role: "maker" }), { code: "invalid" });
 });

@@ -39,7 +39,7 @@ export default async function LoginPage({
             <p className="mb-6">
               {register ? c.haveAccount : c.noAccount}{" "}
               <Link
-                className="font-extrabold underline underline-offset-4 hover:text-mondrian-blue"
+                className="inline-block font-extrabold underline underline-offset-4 hover:text-mondrian-blue"
                 href={register ? "/login" : "/login?mode=register"}
               >
                 {register ? c.login : c.createAccount}
@@ -73,6 +73,7 @@ export default async function LoginPage({
                 </div>
               </>
             )}
+            {!register && <h3 className="mb-4">{c.creaAccount}</h3>}
             <LocalForm
               key={register ? "register" : "login"}
               register={register}

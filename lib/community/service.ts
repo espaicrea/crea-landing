@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Database } from "./db";
 import { DomainError, type Project, type Submission, type User } from "./types";
 import { canManageProject } from "./policy";
+import { networks, profileUrl } from "./social";
 const uuid = z.string().uuid();
 const text = (max: number, min = 1) => z.string().trim().min(min).max(max);
 const visibility = z.enum(["public", "private"]);
@@ -384,24 +385,84 @@ export async function manageUser(
   if (target === user.id) throw new DomainError("forbidden");
   const role = parse(z.enum(["maker", "admin"]), data.role),
     suspended = data.suspended === "yes";
-  await db.query("UPDATE users SET role=$2,suspended=$3 WHERE id=$1", [
-    target,
-    role,
-    suspended,
-  ]);
+  const updated = await db.query(
+    "UPDATE users SET role=$2,suspended=$3 WHERE id=$1 AND deleted_at IS NULL RETURNING id",
+    [target, role, suspended],
+  );
+  if (!updated.rows.length) throw new DomainError("invalid");
   if (suspended)
     await db.query("DELETE FROM auth_sessions WHERE user_id=$1", [target]);
-  await audit(db, user, "manage_user", target);
+  await audit(db, user, suspended ? "ban_user" : "manage_user", target);
+}
+
+export async function deleteUser(
+  db: Database,
+  user: User,
+  data: Record<string, unknown>,
+) {
+  requireAdmin(user);
+  const target = id(data.id);
+  if (target === user.id) throw new DomainError("forbidden");
+  const { rows: [account] } = await db.query<User>(
+    "SELECT * FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+    [target],
+  );
+  if (!account || data.confirm_username !== account.username)
+    throw new DomainError("confirmDeleteUser");
+
+  if (account.github_id) {
+    const hash = createHash("sha256").update(account.github_id).digest("hex");
+    await db.query(
+      "INSERT INTO disconnected_github_ids(id_hash) VALUES($1) ON CONFLICT DO NOTHING",
+      [hash],
+    );
+  }
+  await db.query("DELETE FROM auth_sessions WHERE user_id=$1", [target]);
+  await db.query("DELETE FROM local_credentials WHERE user_id=$1", [target]);
+  // Keep the database ID so projects, credits and audit entries retain their references.
+  await db.query(
+    `UPDATE users SET deleted_at=now(), suspended=true, role='maker', featured=false,
+       github_id=NULL, github_login=NULL, username=$2, name='Deleted account', bio='',
+       avatar_id=NULL, social_links='{}', profile_visibility='private' WHERE id=$1`,
+    [target, `deleted:${target}`],
+  );
+  await db.query("DELETE FROM user_handles WHERE user_id=$1", [target]);
+  await audit(db, user, "delete_user", target);
+  return account.avatar_id ? [account.avatar_id] : [];
 }
 export async function saveProfile(
   db: Database,
   user: User,
   data: Record<string, unknown>,
+  newAvatar?: string,
 ) {
-  const values = parse(z.object({ name: text(100), bio: text(2000, 0) }), data);
-  await db.query("UPDATE users SET name=$2,bio=$3 WHERE id=$1", [
-    user.id,
-    values.name,
-    values.bio,
-  ]);
+  const values = parse(z.object({
+    name: text(100),
+    bio: text(2000, 0),
+    profile_visibility: visibility.optional(),
+  }), data);
+  const links = { ...user.social_links };
+  for (const network of networks) {
+    if (network === "github" && user.github_id) {
+      delete links.github;
+      continue;
+    }
+    const value = data[network];
+    if (value === undefined) continue;
+    if (typeof value !== "string") throw new DomainError("invalidSocial");
+    if (!value.trim()) {
+      delete links[network];
+      continue;
+    }
+    const url = profileUrl(network, value);
+    if (!url) throw new DomainError("invalidSocial");
+    links[network] = url;
+  }
+  const avatar = newAvatar ?? (data.remove_avatar === "yes" ? null : user.avatar_id);
+  await db.query(
+    `UPDATE users SET name=$2,bio=$3,avatar_id=$4,social_links=$5,
+       profile_visibility=coalesce($6,profile_visibility) WHERE id=$1`,
+    [user.id, values.name, values.bio, avatar, JSON.stringify(links), values.profile_visibility],
+  );
+  return user.avatar_id && user.avatar_id !== avatar ? [user.avatar_id] : [];
 }

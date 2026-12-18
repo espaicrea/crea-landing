@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import sharp from "sharp";
+import { checkProjectDialog } from "./project-dialog";
 async function freePort(): Promise<number> {
   const s = createServer();
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
@@ -117,9 +118,9 @@ try {
   await migrate();
   assert.equal((await migrate()).stdout, "");
   const legacy = await db.query(
-    "SELECT github_login, role FROM users JOIN user_handles ON users.id = user_handles.user_id WHERE user_handles.username = 'admin'",
+    "SELECT github_login, role, profile_visibility FROM users JOIN user_handles ON users.id = user_handles.user_id WHERE user_handles.username = 'admin'",
   );
-  assert.deepEqual(legacy.rows, [{ github_login: "admin", role: "admin" }]);
+  assert.deepEqual(legacy.rows, [{ github_login: "admin", role: "admin", profile_visibility: "public" }]);
   for (const [who, token] of Object.entries(tokens))
     await db.query(
       "INSERT INTO auth_sessions VALUES($1,$2,now()+interval '1 day')",
@@ -221,11 +222,13 @@ try {
   assert.equal(local.status, 303, logs);
   const localCookie = local.headers.getSetCookie().find((c) => c.startsWith("crea-session="));
   assert.ok(localCookie && localCookie.includes("HttpOnly") && localCookie.includes("Secure"));
-  const localUser = (await db.query<{ id: string }>(
-    "SELECT id FROM users WHERE username='fixturemaker' AND github_id IS NULL",
+  const localUser = (await db.query<{ id: string; profile_visibility: string }>(
+    "SELECT id, profile_visibility FROM users WHERE username='fixturemaker' AND github_id IS NULL",
   )).rows[0];
-  assert.equal((await get("/fixturemaker")).status, 404);
-  assert.equal((await get("/makers/" + localUser.id)).status, 404);
+  assert.equal(localUser.profile_visibility, "public");
+  assert.equal((await get("/fixturemaker")).status, 200);
+  assert.ok((await text("/makers")).includes('href="/fixturemaker"'));
+  assert.equal((await get("/makers/" + localUser.id)).headers.get("location"), "/fixturemaker");
   const localProfile = await fetch(base + "/fixturemaker", {
     headers: { Cookie: localCookie.split(";")[0] },
     redirect: "manual",
@@ -280,9 +283,10 @@ try {
   });
   assert.equal(dashboard.status, 200);
   assert.ok((await dashboard.text()).includes('href="/fixturemaker.123456"'));
-  const ghUser = (await db.query<{ id: string }>(
-    "SELECT id FROM users WHERE github_id='123456'",
+  const ghUser = (await db.query<{ id: string; profile_visibility: string }>(
+    "SELECT id, profile_visibility FROM users WHERE github_id='123456'",
   )).rows[0];
+  assert.equal(ghUser.profile_visibility, "public");
   assert.notEqual(ghUser.id, localUser.id);
   const githubProfile = await fetch(base + "/fixturemaker.123456", {
     headers: { Cookie: sessionCookie.split(";")[0] },
@@ -399,27 +403,123 @@ try {
       const account = await browser.newPage({ viewport: { width: 390, height: 844 } });
       const signOut = account.locator("#main-header").getByRole("button", { name: "Sign out" });
       await account.goto(base + "/");
+      const caBorder = () => account.getByRole("button", { name: "CA", exact: true })
+        .evaluate((button) => getComputedStyle(button.parentElement!).borderLeftWidth);
+      assert.equal(await caBorder(), "0px"); // Mobile uses the outer page border.
       assert.equal(await account.locator('.community-nav a[href="/login"]').count(), 0);
-      await account.getByRole("link", { name: "Apunta't-hi", exact: true }).click();
+      await account.getByRole("link", { name: "Inicia sessió", exact: true }).click();
       await account.waitForURL(base + "/login");
+      await account.getByRole("heading", { name: "Compte [crea]", exact: true }).waitFor();
       await account.getByRole("button", { name: "EN", exact: true }).click();
-      await account.getByRole("link", { name: "Create an account" }).click();
+      await account.getByRole("link", { name: "Create a [crea] account" }).click();
       await account.locator('[name="confirmPassword"]').waitFor();
+      assert.equal(await account.locator('[name="profile_visibility"]').count(), 0);
       const password = "another local test passphrase";
       await account.locator('[name="username"]').fill("BrowserUser");
       await account.locator('[name="password"]').fill(password);
       await account.locator('[name="confirmPassword"]').fill(password);
       assert.ok(await account.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await account.getByRole("button", { name: "Create an account" }).click();
+      await account.getByRole("button", { name: "Create a [crea] account" }).click();
       await account.waitForURL(base + "/dashboard");
+      const profileEditor = account.locator("#profile");
+      const privacy = profileEditor.locator('[name="profile_visibility"]');
+      assert.equal(await privacy.inputValue(), "public");
+      await privacy.selectOption("private");
+      const links = {
+        instagram: ["@craft", "https://instagram.com/craft"],
+        github: ["craft", "https://github.com/craft"],
+        website: ["example.org/work", "https://example.org/work"],
+        linkedin: ["https://linkedin.com/in/craft", "https://www.linkedin.com/in/craft"],
+        twitter: ["https://twitter.com/craft", "https://x.com/craft"],
+        bluesky: ["@craft.bsky.social", "https://bsky.app/profile/craft.bsky.social"],
+        discord: ["https://discord.gg/example", "https://discord.gg/example"],
+      };
+      for (const [network, [input]] of Object.entries(links))
+        await profileEditor.locator(`[name="${network}"]`).fill(input);
+      const uploadAvatar = async () => {
+        await profileEditor.locator('[name="avatar"]').setInputFiles(path.join(uploads, `${image}.jpg`));
+        await profileEditor.locator('img[src^="blob:"]').waitFor();
+        await profileEditor.getByRole("button", { name: "Save", exact: true }).click();
+        const saved = profileEditor.locator('img[src^="/api/media/"]');
+        await saved.waitFor();
+        assert.equal(await profileEditor.locator('[name="avatar"]').count(), 1);
+        assert.equal(await profileEditor.locator('[name="github"]').count(), 1);
+        return (await saved.getAttribute("src"))!;
+      };
+      const avatar = await uploadAvatar();
+      assert.equal((await get(avatar)).status, 404);
+      assert.equal((await get(avatar, "admin")).status, 200);
+      const bytes = await (await account.request.get(base + avatar)).body();
+      const meta = await sharp(bytes).metadata();
+      assert.deepEqual([meta.format, meta.width, meta.height], ["jpeg", 512, 512]);
+      assert.ok(await account.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await account.getByRole("link", { name: /^@browseruser$/i }).click();
       await account.waitForURL(base + "/browseruser");
+      assert.equal(await account.locator("img.maker-avatar").getAttribute("src"), avatar);
+      for (const [, href] of Object.values(links))
+        assert.equal(await account.locator(`.profile-links a[href="${href}"]`).count(), 1);
+      assert.ok(await account.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const browserUser = (await db.query<{ id: string }>("SELECT id FROM users WHERE username='browseruser'")).rows[0];
+      await db.query("INSERT INTO project_members VALUES($1,$2)", [project, browserUser.id]);
+      await db.query("INSERT INTO submission_credits VALUES($1,$2)", [submission, browserUser.id]);
+      await db.query("UPDATE submissions SET visibility='public',status='approved' WHERE id=$1", [submission]);
+      await db.query("UPDATE users SET featured=true WHERE id=$1", [browserUser.id]);
+      for (const route of [avatar, "/browseruser", "/makers/" + browserUser.id]) {
+        assert.equal((await get(route)).status, 404);
+        assert.equal((await get(route, "owner")).status, 404);
+      }
+      assert.equal((await get("/browseruser", "admin")).status, 200);
+      for (const route of ["/", "/makers", "/owner", `/projects/${project}`, `/sessions/${session}`]) {
+        for (const viewer of [undefined, "owner"] as const) {
+          const html = await text(route, viewer);
+          assert.ok(!html.includes(avatar) && !html.includes("browseruser"), route);
+        }
+      }
+      assert.ok((await text(`/projects/${project}`, "admin")).includes('href="/browseruser"'));
+      const changeVisibility = async (value: string) => {
+        await account.goto(base + "/dashboard");
+        await privacy.selectOption(value);
+        await profileEditor.getByRole("button", { name: "Save", exact: true }).click();
+        await profileEditor.getByRole("status").waitFor();
+      };
+      await changeVisibility("public");
+      assert.equal((await get(avatar)).status, 200);
+      assert.ok((await text("/makers")).includes(avatar));
+      assert.ok((await text(`/projects/${project}`)).includes('href="/browseruser"'));
+      await changeVisibility("private");
+      assert.equal((await get("/browseruser")).status, 404);
+      assert.equal((await get(avatar, "owner")).status, 404);
+      assert.equal((await get(avatar, "admin")).status, 200);
+      await db.query("UPDATE submissions SET visibility='private',status='pending' WHERE id=$1", [submission]);
+      await db.query("DELETE FROM submission_credits WHERE submission_id=$1 AND user_id=$2", [submission, browserUser.id]);
+      await db.query("DELETE FROM project_members WHERE project_id=$1 AND user_id=$2", [project, browserUser.id]);
+      assert.equal((await get(avatar)).status, 404);
+
+      await account.goto(base + "/dashboard");
+      const nextAvatar = await uploadAvatar();
+      assert.notEqual(avatar, nextAvatar);
+      assert.equal((await get(avatar, "admin")).status, 404);
+      await assert.rejects(readFile(path.join(uploads, path.basename(avatar) + ".jpg")), { code: "ENOENT" });
+      await profileEditor.locator('[name="remove_avatar"]').check();
+      await profileEditor.locator('[name="instagram"]').clear();
+      await profileEditor.getByRole("button", { name: "Save", exact: true }).click();
+      await profileEditor.locator('[name="remove_avatar"]').waitFor({ state: "detached" });
+      assert.equal(await profileEditor.locator('[name="avatar"]').count(), 1);
+      assert.equal((await get(nextAvatar, "admin")).status, 404);
+      await account.goto(base + "/browseruser");
+      assert.equal(await account.locator(".profile-links a").count(), 6);
+      assert.equal(await account.locator("img.maker-avatar").count(), 0);
+      console.log("Profile photo, visibility, replacement, removal and social links passed.");
+      await checkProjectDialog(account, base, path.join(uploads, `${image}.jpg`));
+      const newProject = (await db.query("SELECT visibility,status,repo_url FROM projects WHERE title='Mobile project'")).rows;
+      assert.deepEqual(newProject, [{visibility:"public", status:"pending", repo_url:"https://example.org/project"}]);
       await signOut.click();
       await account.waitForURL(base + "/");
       assert.equal(await signOut.count(), 0);
       assert.ok(!(await account.context().cookies()).some((cookie) => cookie.name === "crea-session"));
       await account.setViewportSize({ width: 1280, height: 800 });
-      await account.getByRole("link", { name: "Join us", exact: true }).click();
+      assert.equal(await caBorder(), "4px");
+      await account.getByRole("link", { name: "Log in", exact: true }).click();
       await account.locator('[name="username"]').fill("browseruser");
       await account.locator('[name="password"]').fill("an incorrect password");
       await account.getByRole("button", { name: "Sign in" }).click();
@@ -446,6 +546,9 @@ try {
         { name: "crea-locale", value: "en", url: base },
       ]);
       await settings.goto(base + "/dashboard");
+      const githubField = settings.locator('#profile [name="github"]');
+      assert.ok(await githubField.isDisabled());
+      assert.equal(await githubField.inputValue(), "@fixturemaker");
       await settings.getByRole("link", { name: "Account settings" }).click();
       const panel = settings.locator("#account");
       const handle = panel.locator('input[name="username"]:visible');
@@ -456,12 +559,13 @@ try {
       await panel.getByText("/renamed_user", { exact: true }).waitFor();
       await panel.getByRole("button", { name: "Change username" }).click();
       await panel.getByText(/Username changed/).waitFor();
+      assert.equal(await githubField.inputValue(), "@fixturemaker");
       await settings.locator('a[href="/renamed_user"]').waitFor();
       assert.ok(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const addPassword = panel.locator("form").filter({ has: settings.locator('[name="confirmPassword"]') });
       await addPassword.locator('[name="password"]').fill(password);
       await addPassword.locator('[name="confirmPassword"]').fill(password);
-      await addPassword.getByRole("button", { name: "Set a local password" }).click();
+      await addPassword.getByRole("button", { name: "Create a password" }).click();
       await panel.getByText(/Password saved/).waitFor();
       const returning = await githubSignIn();
       assert.equal(returning.headers.get("location"), "https://crea.example/dashboard");
@@ -475,6 +579,8 @@ try {
       await unlink.locator('[name="confirm"]').check();
       await unlink.getByRole("button", { name: "Disconnect GitHub" }).click();
       await panel.getByText(/GitHub is disconnected/).waitFor();
+      assert.ok(await githubField.isEnabled());
+      assert.equal(await githubField.inputValue(), "");
       const revoked = await fetch(base + "/dashboard", {
         headers: { Cookie: otherCookie.split(";")[0] }, redirect: "manual",
       });
@@ -507,6 +613,14 @@ try {
       await page.getByRole("button", { name: "EN", exact: true }).click();
       await page.getByRole("heading", { name: "Made at [crea]." }).waitFor();
       await page.setViewportSize({ width: 1280, height: 800 });
+      await page.getByRole("button", { name: "Create a project" }).click();
+      await page.getByRole("dialog").waitFor();
+      assert.equal(page.url(), base + "/projects");
+      await page.keyboard.press("Escape");
+      await page.goto(base + "/admin");
+      await page.getByRole("button", { name: "Create a project" }).click();
+      await page.getByRole("dialog").locator('[name="owner_id"]').selectOption(owner);
+      await page.keyboard.press("Escape");
       await page.goto(`${base}/projects/${created.id}`);
       // Ensure hydration finishes before exercising React's submit handling.
       await page.waitForFunction(() =>
@@ -638,6 +752,24 @@ try {
       await credit.check();
       await saveEntry.click();
       await savedUpdate.locator('.formatted-text a[href="https://example.org/demo"]').waitFor();
+      await page.goto(base + "/admin");
+      const maker = page.locator("details").filter({
+        has: page.locator("summary").filter({ hasText: /\(@fixturemaker\)/ }),
+      });
+      await maker.locator(":scope > summary").click();
+      await maker.getByRole("checkbox", { name: "Ban account" }).check();
+      await maker.getByRole("button", { name: "Save", exact: true }).click();
+      await maker.locator(":scope > summary").filter({ hasText: "Banned" }).waitFor();
+      assert.equal((await get("/fixturemaker")).status, 404);
+      assert.equal((await fetch(base + "/dashboard", {
+        headers: { Cookie: localCookie.split(";")[0] },
+        redirect: "manual",
+      })).status, 307);
+      await maker.locator("summary").filter({ hasText: "Delete account" }).click();
+      await maker.locator('[name="confirm_username"]').fill("fixturemaker");
+      await maker.getByRole("button", { name: "Delete account" }).click();
+      await maker.waitFor({ state: "detached" });
+      assert.equal((await get("/makers/" + localUser.id, "admin")).status, 404);
       console.log("Formatting previews, project edits and mobile update creation and editing passed.");
       console.log(
         "Browser regression checks passed: hydrated approval/rejection buttons preserve their decision.",
