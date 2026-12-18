@@ -1,4 +1,9 @@
+import Image from "next/image";
+import BannerField from "./BannerField";
+import FormattedText from "./FormattedText";
+import FormattingField from "./FormattingField";
 import Link from "next/link";
+import { makerPath } from "@/lib/community/handles";
 import type { ReactNode } from "react";
 import type { Project, Session, Submission, User } from "@/lib/community/types";
 import type { Key } from "@/lib/community/i18n";
@@ -11,7 +16,7 @@ export function Heading({
   title,
   children,
 }: {
-  eyebrow?: string;
+  eyebrow?: ReactNode;
   title: string;
   children?: ReactNode;
 }) {
@@ -75,28 +80,43 @@ export function State({
     </div>
   );
 }
+export function ProjectBanner({ project }: { project: Project }) {
+  if (!project.banner_id) return null;
+  return (
+    <Image
+      unoptimized
+      width={1600}
+      height={600}
+      className="project-banner"
+      src={`/api/media/${project.banner_id}`}
+      alt={project.banner_alt}
+    />
+  );
+}
 export function ProjectCard({
   project,
   c,
   showStatus = false,
+  byline = project.featured && <p className="community-eyebrow">{c.featured}</p>,
 }: {
   project: Project;
   c: Copy;
   showStatus?: boolean;
+  byline?: ReactNode;
 }) {
   return (
     <article className="community-card">
-      <div
-        className={`community-card-stripe ${project.featured ? "featured" : ""}`}
-      />
+      {project.banner_id ? (
+        <ProjectBanner project={project} />
+      ) : (
+        <div className={`community-card-stripe ${project.featured ? "featured" : ""}`} />
+      )}
       <div className="community-card-body">
-        {project.featured && <p className="community-eyebrow">{c.featured}</p>}
+        {byline}
         <h3>
           <Link href={`/projects/${project.id}`}>{project.title}</Link>
         </h3>
-        <p className="line-clamp-3 whitespace-pre-line">
-          {project.description}
-        </p>
+        <FormattedText text={project.description} className="line-clamp-3" />
         {showStatus && <State item={project} c={c} />}
       </div>
     </article>
@@ -126,7 +146,7 @@ export function MakerCard({ user }: { user: User }) {
     <article className="community-card">
       <div className="community-card-body">
         <h3>
-          <Link href={`/makers/${user.id}`}>{user.name}</Link>
+          <Link href={makerPath(user.username)}>{user.name}</Link>
         </h3>
         <p className="font-bold">@{user.username}</p>
         <p className="line-clamp-3 whitespace-pre-line">{user.bio}</p>
@@ -179,7 +199,11 @@ export function ProjectForm({
   c: Copy;
 }) {
   return (
-    <ActionForm action="project" label={project ? c.save : c.newProject}>
+    <ActionForm
+      key={project?.version}
+      action="project"
+      label={project ? c.save : c.newProject}
+    >
       {project && (
         <>
           <Hidden name="record_id" value={project.id} />
@@ -207,20 +231,27 @@ export function ProjectForm({
           defaultValue={project?.title}
         />
       </Field>
-      <Field label={c.description}>
-        <textarea
-          name="description"
-          required
-          maxLength={12000}
-          rows={5}
-          defaultValue={project?.description}
-        />
-      </Field>
-      <Field label={`${c.repository} (${c.optional})`}>
+      <FormattingField
+        label={c.shortDescription}
+        name="description"
+        required
+        maxLength={12000}
+        rows={5}
+        defaultValue={project?.description}
+      />
+      <BannerField id={project?.banner_id} alt={project?.banner_alt} />
+      <FormattingField
+        label={`${c.writeup} (${c.optional})`}
+        name="writeup"
+        rows={10}
+        maxLength={50000}
+        defaultValue={project?.writeup}
+      />
+      <Field label={`${c.projectLink} (${c.optional})`}>
         <input
           name="repo_url"
           type="url"
-          placeholder="https://github.com/maker/project"
+          placeholder="https://example.com/project"
           defaultValue={project?.repo_url}
         />
       </Field>

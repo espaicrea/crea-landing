@@ -3,9 +3,10 @@
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { createServer } from "node:net";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID, createHash } from "node:crypto";
-import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, mkdtemp, rename, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -26,7 +27,10 @@ const socket = new PGLiteSocketServer({
   host: "127.0.0.1",
   maxConnections: 20,
 });
-const uploads = await mkdtemp(path.join(tmpdir(), "crea-http-"));
+const root = await mkdtemp(path.join(tmpdir(), "crea-http-"));
+const runtime = path.join(root, "app");
+const uploads = path.join(root, "uploads");
+const databaseUrl = `postgresql://postgres:postgres@127.0.0.1:${dbPort}/postgres`;
 const base = `http://127.0.0.1:${port}`;
 let child: ReturnType<typeof spawn> | undefined;
 let logs = "";
@@ -40,14 +44,68 @@ const tokens = {
   owner: "test-owner-session-token",
   admin: "test-admin-session-token",
 };
-try {
-  await db.exec(
-    await readFile(
-      new URL("../db/migrations/001_initial.sql", import.meta.url),
-      "utf8",
-    ),
+async function startServer(githubEnabled: boolean) {
+  child = spawn(
+    process.execPath,
+    ["--import", new URL("./github-fixture.mjs", import.meta.url).href, "server.js"],
+    {
+      cwd: runtime,
+      env: {
+        ...process.env,
+        HOSTNAME: "127.0.0.1",
+        PORT: String(port),
+        NODE_ENV: "production",
+        CREA_EMBEDDED_DB: "1",
+        APP_URL: "https://crea.example",
+        ADMIN_GITHUB_IDS: "",
+        GITHUB_CLIENT_ID: githubEnabled ? "fixture-client" : "",
+        GITHUB_CLIENT_SECRET: githubEnabled ? "fixture-secret" : "",
+        DATABASE_URL: databaseUrl,
+        UPLOAD_DIR: uploads,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
   );
-  await db.exec("CREATE TABLE schema_migrations(name text PRIMARY KEY)");
+  child.stdout?.on("data", (d) => {
+    logs += d;
+  });
+  child.stderr?.on("data", (d) => {
+    logs += d;
+  });
+  for (let i = 0; i < 100; i++) {
+    try {
+      const r = await fetch(`${base}/login`);
+      if (r.ok) break;
+    } catch {}
+    if (child.exitCode !== null) throw new Error(logs);
+    await new Promise((r) => setTimeout(r, 100));
+    if (i === 99) throw new Error(`Server did not start: ${logs}`);
+  }
+}
+
+async function stopServer() {
+  if (child && child.exitCode === null) {
+    child.kill("SIGTERM");
+    await new Promise<void>((r) => child!.once("exit", () => r()));
+  }
+}
+
+try {
+  // Match the Docker runner without access to the checkout's node_modules.
+  const dist = process.env.NEXT_DIST_DIR || ".next";
+  await cp(path.join(dist, "standalone"), runtime, { recursive: true });
+  for (const file of [path.join(dist, "static"), "public", "scripts/migrate.mjs", "deploy/check.mjs", "db"])
+    await cp(file, path.join(runtime, file), { recursive: true });
+  await mkdir(uploads);
+  await socket.start();
+  const migrate = () => promisify(execFile)(process.execPath, ["scripts/migrate.mjs"], {
+    cwd: runtime,
+    env: { ...process.env, DATABASE_URL: databaseUrl },
+  });
+  // Upgrade a GitHub-only installation and keep its existing accounts.
+  await db.exec(await readFile("db/migrations/001_initial.sql", "utf8"));
+  await db.exec(`CREATE TABLE schema_migrations(name text PRIMARY KEY, applied_at timestamptz DEFAULT now());
+    INSERT INTO schema_migrations(name) VALUES ('001_initial.sql')`);
   for (const [id, username, role] of [
     [owner, "owner", "maker"],
     [admin, "admin", "admin"],
@@ -56,6 +114,12 @@ try {
       "INSERT INTO users(id,github_id,username,name,role) VALUES($1,$2,$3,$4,$5)",
       [id, id, username, username, role],
     );
+  await migrate();
+  assert.equal((await migrate()).stdout, "");
+  const legacy = await db.query(
+    "SELECT github_login, role FROM users JOIN user_handles ON users.id = user_handles.user_id WHERE user_handles.username = 'admin'",
+  );
+  assert.deepEqual(legacy.rows, [{ github_login: "admin", role: "admin" }]);
   for (const [who, token] of Object.entries(tokens))
     await db.query(
       "INSERT INTO auth_sessions VALUES($1,$2,now()+interval '1 day')",
@@ -65,7 +129,7 @@ try {
       ],
     );
   await db.query(
-    "INSERT INTO projects(id,owner_id,title,description,visibility,status) VALUES($1,$2,'PUBLIC PROJECT','A real public project','public','approved')",
+    "INSERT INTO projects(id,owner_id,title,description,visibility,status,featured) VALUES($1,$2,'PUBLIC PROJECT','A real public project','public','approved',true)",
     [project, owner],
   );
   await db.query("INSERT INTO project_members VALUES($1,$2)", [project, owner]);
@@ -93,48 +157,7 @@ try {
       .jpeg()
       .toBuffer(),
   );
-  await socket.start();
-  child = spawn(
-    process.execPath,
-    [
-      "--import", "./tests/github-fixture.mjs",
-      "node_modules/next/dist/bin/next",
-      "start",
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      String(port),
-    ],
-    {
-      env: {
-        ...process.env,
-        NODE_ENV: "production",
-        CREA_EMBEDDED_DB: "1",
-        APP_URL: "https://crea.example",
-        ADMIN_GITHUB_IDS: "",
-        GITHUB_CLIENT_ID: "fixture-client",
-        GITHUB_CLIENT_SECRET: "fixture-secret",
-        DATABASE_URL: `postgresql://postgres:postgres@127.0.0.1:${dbPort}/postgres`,
-        UPLOAD_DIR: uploads,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  child.stdout?.on("data", (d) => {
-    logs += d;
-  });
-  child.stderr?.on("data", (d) => {
-    logs += d;
-  });
-  for (let i = 0; i < 100; i++) {
-    try {
-      const r = await fetch(`${base}/login`);
-      if (r.ok) break;
-    } catch {}
-    if (child.exitCode !== null) throw new Error(logs);
-    await new Promise((r) => setTimeout(r, 100));
-    if (i === 99) throw new Error(`Server did not start: ${logs}`);
-  }
+  await startServer(false);
   const get = (url: string, who?: keyof typeof tokens) =>
     fetch(base + url, {
       headers: {
@@ -144,6 +167,15 @@ try {
     });
   const text = async (url: string, who?: keyof typeof tokens) =>
     (await get(url, who)).text();
+  assert.equal((await get("/api/health")).status, 200);
+  await db.exec("UPDATE schema_migrations SET name = 'missing' WHERE name = '004_account_settings.sql'");
+  assert.equal((await get("/api/health")).status, 503);
+  await db.exec("UPDATE schema_migrations SET name = '004_account_settings.sql' WHERE name = 'missing'");
+  await rename(uploads, path.join(root, "saved-uploads"));
+  await writeFile(uploads, "Not a directory");
+  assert.equal((await get("/api/health")).status, 503);
+  await rename(uploads, path.join(root, "blocked-uploads"));
+  await rename(path.join(root, "saved-uploads"), uploads);
   assert.equal((await get("/api/health")).status, 200);
   const legacyAbout = await get("/qui-som");
   assert.equal(legacyAbout.status, 308);
@@ -155,6 +187,55 @@ try {
     assert.ok(html.includes(`rel="canonical" href="https://espaicrea.cat${route}"`), route);
     assert.doesNotMatch(html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? "", /Registered organization|Jordi Girona|G88904081/);
   }
+  const decode = (s: string) =>
+    s
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#x27;", "'")
+      .replaceAll("&amp;", "&")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">");
+  function formData(markup: string) {
+    const body = new FormData();
+    for (const input of markup.matchAll(/<input\b[^>]*>/g)) {
+      const name = /name="([^"]+)"/.exec(input[0])?.[1],
+        value = /value="([^"]*)"/.exec(input[0])?.[1];
+      if (name && input[0].includes('type="hidden"'))
+        body.append(decode(name), decode(value || ""));
+    }
+    return body;
+  }
+  const join = await text("/login?mode=register");
+  const registration = join.match(/<form\b[^>]*>([\s\S]*?)<\/form>/)?.[1];
+  assert.ok(registration);
+  assert.doesNotMatch(join, /href="\/api\/auth\/github"/);
+  const credentials = formData(registration);
+  credentials.set("username", "FixtureMaker");
+  credentials.set("password", "example test passphrase");
+  credentials.set("confirmPassword", "example test passphrase");
+  const local = await fetch(base + "/login?mode=register", {
+    method: "POST",
+    body: credentials,
+    headers: { Origin: base },
+    redirect: "manual",
+  });
+  assert.equal(local.status, 303, logs);
+  const localCookie = local.headers.getSetCookie().find((c) => c.startsWith("crea-session="));
+  assert.ok(localCookie && localCookie.includes("HttpOnly") && localCookie.includes("Secure"));
+  const localUser = (await db.query<{ id: string }>(
+    "SELECT id FROM users WHERE username='fixturemaker' AND github_id IS NULL",
+  )).rows[0];
+  assert.equal((await get("/fixturemaker")).status, 404);
+  assert.equal((await get("/makers/" + localUser.id)).status, 404);
+  const localProfile = await fetch(base + "/fixturemaker", {
+    headers: { Cookie: localCookie.split(";")[0] },
+    redirect: "manual",
+  });
+  assert.equal(localProfile.status, 200);
+  assert.doesNotMatch(await localProfile.text(), /href="https:\/\/github.com\//);
+  await stopServer();
+  await startServer(true);
+  assert.match(await text("/login"), /href="\/api\/auth\/github"/);
+  // A GitHub user with the same handle must get their own account and session.
   const authorization = await get("/api/auth/github");
   const github = new URL(authorization.headers.get("location")!);
   assert.equal(github.origin, "https://github.com");
@@ -176,12 +257,39 @@ try {
   assert.equal(signedIn.headers.get("location"), "https://crea.example/dashboard");
   const sessionCookie = signedIn.headers.getSetCookie().find((c) => c.startsWith("crea-session="));
   assert.ok(sessionCookie);
+  async function githubSignIn(session?: string) {
+    const cookie = session ? [session] : [];
+    const start = await fetch(base + "/api/auth/github", {
+      headers: { Cookie: cookie.join("; ") }, redirect: "manual",
+    });
+    const params = new URL(start.headers.get("location")!).searchParams;
+    const finish = new URL("/api/auth/callback", base);
+    finish.searchParams.set("state", params.get("state")!);
+    finish.searchParams.set("code", params.get("code_challenge")!);
+    return fetch(finish, {
+      redirect: "manual",
+      headers: { Cookie: [...cookie, ...start.headers.getSetCookie().map((c) => c.split(";")[0])].join("; ") },
+    });
+  }
+  const mismatch = await githubSignIn("crea-session=" + tokens.owner);
+  assert.equal(mismatch.headers.get("location"), "https://crea.example/dashboard?error=verify#account");
+  assert.ok((await text("/dashboard", "owner")).includes("Verify with GitHub"));
   const dashboard = await fetch(base + "/dashboard", {
     headers: { Cookie: sessionCookie.split(";")[0] },
     redirect: "manual",
   });
   assert.equal(dashboard.status, 200);
-  assert.match(await dashboard.text(), /@fixturemaker/);
+  assert.ok((await dashboard.text()).includes('href="/fixturemaker.123456"'));
+  const ghUser = (await db.query<{ id: string }>(
+    "SELECT id FROM users WHERE github_id='123456'",
+  )).rows[0];
+  assert.notEqual(ghUser.id, localUser.id);
+  const githubProfile = await fetch(base + "/fixturemaker.123456", {
+    headers: { Cookie: sessionCookie.split(";")[0] },
+    redirect: "manual",
+  });
+  assert.equal(githubProfile.status, 200);
+  assert.ok((await githubProfile.text()).includes('href="https://github.com/fixturemaker"'));
   assert.equal((await get("/dashboard")).status, 307);
   assert.equal((await get("/admin", "owner")).status, 307);
   assert.equal((await get("/api/reports?scope=internal", "owner")).status, 403);
@@ -191,7 +299,26 @@ try {
     (await get(`/api/media/${image}`, "owner")).headers.get("cache-control"),
     "private, no-store",
   );
+  const showcase = await text("/");
+  assert.ok(showcase.includes("Featured projects"));
+  assert.ok(showcase.includes('href="/owner">owner</a>'));
+  assert.ok((await text("/makers")).includes('href="/owner"'));
+  const profile = await text("/owner");
+  assert.ok(profile.includes('rel="canonical" href="https://espaicrea.cat/owner"'));
+  assert.ok(profile.includes("PUBLIC PROJECT"));
+  assert.ok(!profile.includes("PRIVATE BODY"));
+  for (const oldPath of [`/makers/${owner}`, "/Owner"]) {
+    const response = await get(oldPath);
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get("location"), "/owner");
+  }
+  assert.equal((await get("/unknown-maker")).status, 404);
+  assert.equal((await get("/makers/not-a-uuid")).status, 404);
+  assert.equal((await get("/@admin", "admin")).status, 200);
+  assert.ok((await text("/admin", "admin")).includes('href="/@admin"'));
+  assert.ok(!showcase.includes(">Featured</p>"));
   const publicProject = await text(`/projects/${project}`);
+  assert.ok(publicProject.includes('href="/owner"'));
   assert.ok(publicProject.includes("PUBLIC PROJECT"));
   assert.ok(!publicProject.includes("PRIVATE BODY"));
   assert.ok(!publicProject.includes(image));
@@ -225,23 +352,14 @@ try {
     /name="action" value="project"/.test(f),
   );
   assert.ok(projectForm, "Project form is server rendered");
-  const decode = (s: string) =>
-    s
-      .replaceAll("&quot;", '"')
-      .replaceAll("&#x27;", "'")
-      .replaceAll("&amp;", "&")
-      .replaceAll("&lt;", "<")
-      .replaceAll("&gt;", ">");
-  const body = new FormData();
-  for (const input of projectForm.matchAll(/<input\b[^>]*>/g)) {
-    const name = /name="([^"]+)"/.exec(input[0])?.[1],
-      value = /value="([^"]*)"/.exec(input[0])?.[1];
-    if (name && input[0].includes('type="hidden"'))
-      body.append(decode(name), decode(value || ""));
-  }
+  const body = formData(projectForm);
   body.set("title", "Created over HTTP");
-  body.set("description", "Runtime action verification");
-  body.set("repo_url", "https://github.com/crea/runtime");
+  body.set("description", "Runtime **action** verification");
+  body.set("repo_url", "https://example.org/demo");
+  body.set("writeup", "## Long-form project story.\n\n*Second paragraph.*");
+  body.set("banner_alt", "Blue prototype");
+  body.set("banner", new Blob([new Uint8Array(await readFile(path.join(uploads, `${image}.jpg`)))],
+    { type: "image/jpeg" }), "cover.jpg");
   body.set("visibility", "public");
   const saved = await fetch(`${base}/dashboard`, {
     method: "POST",
@@ -258,16 +376,122 @@ try {
     `Form POST failed (${saved.status}): ${(await saved.text()).slice(0, 300)}\n${logs}`,
   );
   const created = (
-    await db.query<{ id: string; status: string; owner_id: string }>(
-      "SELECT id,status,owner_id FROM projects WHERE title='Created over HTTP'",
+    await db.query<{ id: string; status: string; owner_id: string; banner_id: string }>(
+      "SELECT id,status,owner_id,banner_id FROM projects WHERE title='Created over HTTP'",
     )
   ).rows[0];
   assert.equal(created.status, "pending");
   assert.equal(created.owner_id, owner);
+  assert.ok(created.banner_id);
+  const bannerUrl = `/api/media/${created.banner_id}`;
+  assert.equal((await get(bannerUrl)).status, 404);
+  assert.equal((await get(bannerUrl, "owner")).status, 200);
+  assert.equal((await get(bannerUrl, "admin")).status, 200);
+  const detail = await text(`/projects/${created.id}`, "owner");
+  assert.ok(detail.includes("Runtime <strong>action</strong> verification"));
+  assert.ok(detail.includes("<h4>Long-form project story.</h4>"));
+  assert.ok(detail.includes('alt="Blue prototype"'));
+  assert.ok((await text("/admin", "admin")).includes("<em>Second paragraph.</em>"));
   if (process.env.BROWSER_SMOKE === "1") {
     const { chromium } = await import("playwright");
     const browser = await chromium.launch();
     try {
+      const account = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      const signOut = account.locator("#main-header").getByRole("button", { name: "Sign out" });
+      await account.goto(base + "/");
+      assert.equal(await account.locator('.community-nav a[href="/login"]').count(), 0);
+      await account.getByRole("link", { name: "Apunta't-hi", exact: true }).click();
+      await account.waitForURL(base + "/login");
+      await account.getByRole("button", { name: "EN", exact: true }).click();
+      await account.getByRole("link", { name: "Create an account" }).click();
+      await account.locator('[name="confirmPassword"]').waitFor();
+      const password = "another local test passphrase";
+      await account.locator('[name="username"]').fill("BrowserUser");
+      await account.locator('[name="password"]').fill(password);
+      await account.locator('[name="confirmPassword"]').fill(password);
+      assert.ok(await account.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await account.getByRole("button", { name: "Create an account" }).click();
+      await account.waitForURL(base + "/dashboard");
+      await account.getByRole("link", { name: /^@browseruser$/i }).click();
+      await account.waitForURL(base + "/browseruser");
+      await signOut.click();
+      await account.waitForURL(base + "/");
+      assert.equal(await signOut.count(), 0);
+      assert.ok(!(await account.context().cookies()).some((cookie) => cookie.name === "crea-session"));
+      await account.setViewportSize({ width: 1280, height: 800 });
+      await account.getByRole("link", { name: "Join us", exact: true }).click();
+      await account.locator('[name="username"]').fill("browseruser");
+      await account.locator('[name="password"]').fill("an incorrect password");
+      await account.getByRole("button", { name: "Sign in" }).click();
+      await account.getByRole("alert").filter({ hasText: "Incorrect username or password" }).waitFor();
+      assert.equal(await account.locator('[name="username"]').inputValue(), "browseruser");
+      await account.locator('[name="password"]').fill(password);
+      await account.getByRole("button", { name: "Sign in" }).click();
+      await account.waitForURL(base + "/dashboard");
+      await account.getByRole("link", { name: "My workspace", exact: true }).waitFor();
+      await account.goto(base + "/projects");
+      await signOut.click();
+      await account.waitForURL(base + "/");
+      await account.goto(base + "/dashboard");
+      await account.waitForURL(base + "/login");
+      await account.close();
+      console.log("Browser account checks passed.");
+      const verified = await githubSignIn(sessionCookie.split(";")[0]);
+      assert.equal(verified.headers.get("location"), "https://crea.example/dashboard#account");
+      const fresh = verified.headers.getSetCookie().find((c) => c.startsWith("crea-session="));
+      assert.ok(fresh);
+      const settings = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await settings.context().addCookies([
+        { name: "crea-session", value: fresh.split(";")[0].split("=")[1], url: base },
+        { name: "crea-locale", value: "en", url: base },
+      ]);
+      await settings.goto(base + "/dashboard");
+      await settings.getByRole("link", { name: "Account settings" }).click();
+      const panel = settings.locator("#account");
+      const handle = panel.locator('input[name="username"]:visible');
+      await handle.fill("FixtureMaker");
+      await panel.getByRole("button", { name: "Change username" }).click();
+      await panel.getByRole("alert").filter({ hasText: "taken" }).waitFor();
+      await handle.fill("Renamed_User");
+      await panel.getByText("/renamed_user", { exact: true }).waitFor();
+      await panel.getByRole("button", { name: "Change username" }).click();
+      await panel.getByText(/Username changed/).waitFor();
+      await settings.locator('a[href="/renamed_user"]').waitFor();
+      assert.ok(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const addPassword = panel.locator("form").filter({ has: settings.locator('[name="confirmPassword"]') });
+      await addPassword.locator('[name="password"]').fill(password);
+      await addPassword.locator('[name="confirmPassword"]').fill(password);
+      await addPassword.getByRole("button", { name: "Set a local password" }).click();
+      await panel.getByText(/Password saved/).waitFor();
+      const returning = await githubSignIn();
+      assert.equal(returning.headers.get("location"), "https://crea.example/dashboard");
+      const otherCookie = returning.headers.getSetCookie().find((c) => c.startsWith("crea-session="));
+      assert.ok(otherCookie);
+      const oldProfile = await get("/fixturemaker.123456", "admin");
+      assert.equal(oldProfile.headers.get("location"), "/renamed_user");
+      await panel.locator("summary").click();
+      const unlink = panel.locator("details");
+      await unlink.locator('[name="currentPassword"]').fill(password);
+      await unlink.locator('[name="confirm"]').check();
+      await unlink.getByRole("button", { name: "Disconnect GitHub" }).click();
+      await panel.getByText(/GitHub is disconnected/).waitFor();
+      const revoked = await fetch(base + "/dashboard", {
+        headers: { Cookie: otherCookie.split(";")[0] }, redirect: "manual",
+      });
+      assert.equal(revoked.headers.get("location"), "/login");
+      assert.equal((await githubSignIn()).headers.get("location"), "https://crea.example/login?error=disconnected");
+      const linked = await db.query("SELECT id, username, github_id FROM users WHERE id=$1 OR github_id='123456'", [ghUser.id]);
+      assert.deepEqual(linked.rows, [{ id: ghUser.id, username: "renamed_user", github_id: null }]);
+      await settings.getByRole("button", { name: "Sign out" }).click();
+      await settings.waitForURL(base + "/");
+      await settings.goto(base + "/login");
+      await settings.locator('[name="username"]').fill("renamed_user");
+      await settings.locator('[name="password"]').fill(password);
+      await settings.getByRole("button", { name: "Sign in" }).click();
+      await settings.waitForURL(base + "/dashboard");
+      await settings.locator('a[href="/renamed_user"]').waitFor();
+      await settings.close();
+      console.log("GitHub migration, username, old links and local-only login passed.");
       const context = await browser.newContext();
       await context.addCookies([
         { name: "crea-session", value: tokens.admin, url: base },
@@ -278,6 +502,7 @@ try {
       await page.goto(`${base}/projects`);
       await page.getByRole("button", { name: "CA", exact: true }).click();
       await page.getByRole("heading", { name: "Fet a [crea]." }).waitFor();
+      await page.getByRole("button", { name: "Tanca la sessió" }).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.getByRole("button", { name: "EN", exact: true }).click();
       await page.getByRole("heading", { name: "Made at [crea]." }).waitFor();
@@ -338,6 +563,82 @@ try {
         assert.equal(result.rows[0].status, decision);
       }
       assert.equal((await get(`/projects/${created.id}`)).status, 200);
+      assert.equal((await get(bannerUrl)).status, 200);
+      const directory = await text("/projects");
+      assert.ok(directory.includes(bannerUrl));
+      assert.ok(directory.includes("Runtime <strong>action</strong> verification"));
+      const edit = page.locator("form").filter({ has: page.locator('input[name="action"][value="project"]') });
+      await page.getByText("Edit project", { exact: true }).click();
+      const writeup = edit.locator('[name="writeup"]');
+      const editor = edit.locator(".formatting-field").filter({ has: page.locator("textarea[name=writeup]") });
+      await writeup.fill("Revised project story");
+      await writeup.selectText();
+      await editor.getByRole("button", { name: "Bold" }).click();
+      assert.equal(await writeup.inputValue(), "**Revised project story**");
+      await editor.getByRole("button", { name: "Preview" }).click();
+      await editor.locator(".formatting-preview strong").filter({ hasText: "Revised project story" }).waitFor();
+      await edit.locator('input[type="file"]').setInputFiles({
+        name: "broken.jpg", mimeType: "image/jpeg", buffer: Buffer.from("invalid image"),
+      });
+      await edit.getByRole("button", { name: "Save", exact: true }).click();
+      await edit.getByRole("alert").waitFor();
+      assert.equal(await writeup.inputValue(), "**Revised project story**");
+      assert.equal((await get(bannerUrl)).status, 200);
+      await edit.locator('input[type="file"]').setInputFiles(path.join(uploads, `${image}.jpg`));
+      await edit.locator('img[src^="blob:"]').waitFor();
+      await edit.locator('[name="banner_alt"]').fill("Replacement");
+      await edit.getByRole("button", { name: "Save", exact: true }).click();
+      await page.locator(".project-writeup strong").filter({ hasText: "Revised project story" }).waitFor();
+      assert.equal((await get(bannerUrl, "owner")).status, 404);
+      await assert.rejects(readFile(path.join(uploads, `${created.banner_id}.jpg`)), { code: "ENOENT" });
+      await page.reload();
+      const replacement = await page.locator("main > img.project-banner").getAttribute("src");
+      assert.ok(replacement && replacement !== bannerUrl);
+      assert.equal((await get(replacement)).status, 404);
+      await page.getByText("Edit project", { exact: true }).click();
+      assert.equal(await writeup.inputValue(), "**Revised project story**");
+      await edit.locator('[name="remove_banner"]').check();
+      await edit.getByRole("button", { name: "Save", exact: true }).click();
+      await page.locator("main > img.project-banner").waitFor({ state: "detached" });
+      assert.equal((await get(replacement, "admin")).status, 404);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const update = page.locator("#new-update");
+      await update.locator("summary").click();
+      await update.locator('[name="session_id"]').selectOption(session);
+      await update.locator('[name="title"]').fill("Formatting check");
+      const entry = update.locator('[name="body"]');
+      await entry.fill("Progress");
+      await entry.selectText();
+      await entry.press("Control+i");
+      assert.equal(await entry.inputValue(), "*Progress*");
+      await entry.fill("*Progress*\nNext step");
+      await entry.selectText();
+      await update.getByRole("button", { name: "Bulleted list" }).click();
+      assert.equal(await entry.inputValue(), "- *Progress*\n- Next step");
+      await update.getByRole("button", { name: "Preview" }).click();
+      await update.locator(".formatting-preview li em").waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await update.locator('[name="credits"]').first().check();
+      await update.getByRole("button", { name: "Add an update", exact: true }).click();
+      await page.locator(".community-update-body .formatted-text li em").filter({ hasText: "Progress" }).waitFor();
+      assert.ok((await text(`/sessions/${session}`, "owner")).includes("<li><em>Progress</em></li>"));
+      assert.ok(!(await text(`/sessions/${session}`)).includes("Formatting check"));
+      const savedUpdate = page.locator(".community-update").filter({ hasText: "Formatting check" });
+      await savedUpdate.getByText("Edit update", { exact: true }).click();
+      const editEntry = savedUpdate.locator('textarea[name="body"]');
+      assert.equal(await editEntry.inputValue(), "- *Progress*\n- Next step");
+      const revised = "## Result\n\n[View demo](https://example.org/demo)";
+      await editEntry.fill(revised);
+      const credit = savedUpdate.locator('[name="credits"]').first();
+      await credit.uncheck();
+      const saveEntry = savedUpdate.getByRole("button", { name: "Save", exact: true });
+      await saveEntry.click();
+      await savedUpdate.getByRole("alert").waitFor();
+      assert.equal(await editEntry.inputValue(), revised);
+      await credit.check();
+      await saveEntry.click();
+      await savedUpdate.locator('.formatted-text a[href="https://example.org/demo"]').waitFor();
+      console.log("Formatting previews, project edits and mobile update creation and editing passed.");
       console.log(
         "Browser regression checks passed: hydrated approval/rejection buttons preserve their decision.",
       );
@@ -371,11 +672,8 @@ try {
     "HTTP smoke checks passed: authentication, SSR privacy, protected images/reports, server-action creation and empty showcase.",
   );
 } finally {
-  if (child && child.exitCode === null) {
-    child.kill("SIGTERM");
-    await new Promise<void>((r) => child!.once("exit", () => r()));
-  }
+  await stopServer();
   await socket.stop();
   await db.close();
-  await rm(uploads, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true });
 }

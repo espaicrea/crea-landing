@@ -10,6 +10,7 @@ import {
   type Stats,
 } from "./queries";
 import type { Key } from "./i18n";
+import { markdownText } from "./markdown";
 export type Report = Awaited<ReturnType<typeof reportData>>;
 export async function reportData(
   db: Database,
@@ -27,7 +28,7 @@ export async function reportData(
     publicWork.map(async (s) => ({
       id: s.id,
       title: s.title,
-      body: s.body,
+      body: markdownText(s.body),
       project_title: s.project_title || "",
       session_id: s.session_id,
       people: (await credits(s.id, db)).map((u) => u.name),

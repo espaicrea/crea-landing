@@ -2,7 +2,9 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { viewer, hashToken, SESSION_COOKIE } from "@/lib/community/auth";
+import { viewer, hashToken, issueSession, setSessionCookie, SESSION_COOKIE } from "@/lib/community/auth";
+import { updateAccount } from "@/lib/community/account";
+import { usernameConflict } from "@/lib/community/handles";
 import { pool, transaction } from "@/lib/community/db";
 import { DomainError, type User } from "@/lib/community/types";
 import * as service from "@/lib/community/service";
@@ -31,6 +33,28 @@ export async function communityAction(
     jar.delete(SESSION_COOKIE);
     redirect("/");
   }
+  if (action === "rename" || action === "password" || action === "disconnect") {
+    const token = (await cookies()).get(SESSION_COOKIE)?.value;
+    if (!token) return { error: copy.forbidden };
+    try {
+      const result = await transaction(async (db) => {
+        const error = await updateAccount(db, user.id, hashToken(token), form);
+        if (error) return { error } as const;
+        return { token: action === "rename" ? null : await issueSession(db, user.id) };
+      });
+      if (result.error) {
+        if (result.error === "verifyRequired") revalidatePath("/dashboard");
+        return { error: copy[result.error] };
+      }
+      if (result.token) await setSessionCookie(result.token);
+    } catch (error) {
+      if (usernameConflict(error)) return { error: copy.usernameTaken };
+      console.error("Could not update account", action);
+      return { error: copy.unexpected };
+    }
+    revalidatePath("/", "layout");
+    redirect(`/dashboard?updated=${action}#account`);
+  }
   const data = Object.fromEntries(form.entries()) as Record<string, unknown>;
   // A control named "id" shadows HTMLFormElement.id. React uses that DOM
   // property when collecting named submit buttons, which can drop their values.
@@ -39,6 +63,12 @@ export async function communityAction(
   let removedImages: string[] = [];
   let images: Awaited<ReturnType<typeof prepareImages>> = [];
   try {
+    if (action === "project") {
+      const file = form.get("banner");
+      if (file instanceof File && file.size > 0) {
+        images = await prepareImages([file], String(form.get("banner_alt") || ""));
+      }
+    }
     if (action === "submission") {
       images = await prepareImages(
         form
@@ -58,20 +88,15 @@ export async function communityAction(
       ).rows[0];
       if (!current) throw new DomainError("forbidden");
       switch (action) {
-        case "project":
-          destination = `/projects/${await service.saveProject(db, current, data)}`;
-          break;
         case "member":
           await service.changeMember(db, current, data);
           break;
+        case "project":
         case "submission": {
-          const result = await service.saveSubmission(
-            db,
-            current,
-            data,
-            images,
-          );
-          await writeImages(images);
+          const result = action === "project"
+            ? await service.saveProject(db, current, data, images[0]?.id)
+            : await service.saveSubmission(db, current, data, images);
+          if (images.length) await writeImages(images);
           removedImages = result.removedImages;
           destination = `/projects/${result.projectId}`;
           break;

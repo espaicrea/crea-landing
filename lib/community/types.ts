@@ -2,7 +2,8 @@ export type Visibility = "public" | "private";
 export type Status = "pending" | "approved" | "rejected";
 export type User = {
   id: string;
-  github_id: string;
+  github_id: string | null;
+  github_login: string | null;
   username: string;
   name: string;
   bio: string;
@@ -15,6 +16,9 @@ export type Project = {
   owner_id: string;
   title: string;
   description: string;
+  writeup: string;
+  banner_id: string | null;
+  banner_alt: string;
   repo_url: string;
   visibility: Visibility;
   status: Status;

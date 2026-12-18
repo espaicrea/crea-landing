@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "package:vps": "node scripts/package-vps.mjs",
     "start": "next start",
     "lint": "eslint .",
     "clean": "rm -rf .next",
@@ -22,6 +23,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.553.0",
+    "marked": "13.0.3",
     "motion": "^12.23.24",
     "next": "15.5.29",
     "pdf-lib": "^1.17.1",

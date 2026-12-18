@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { makerPath } from "@/lib/community/handles";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { viewer } from "@/lib/community/auth";
@@ -14,12 +15,14 @@ import {
   Heading,
   State,
   ProjectForm,
+  ProjectBanner,
   Field,
   Hidden,
   ModerationForm,
   FeatureForm,
 } from "@/components/community/ui";
 import ActionForm from "@/components/community/ActionForm";
+import FormattedText from "@/components/community/FormattedText";
 import SubmissionView, {
   SubmissionForm,
 } from "@/components/community/SubmissionView";
@@ -56,11 +59,10 @@ export default async function ProjectPage({
       <Heading eyebrow={c.projects} title={project.title}>
         {contribute && <State item={project} c={c} />}
       </Heading>
+      <ProjectBanner project={project} />
       <div className="community-split">
         <section className="community-section">
-          <p className="whitespace-pre-wrap break-words">
-            {project.description}
-          </p>
+          <FormattedText text={project.description} />
           {project.repo_url && (
             <a
               href={project.repo_url}
@@ -68,7 +70,7 @@ export default async function ProjectPage({
               rel="noopener noreferrer"
               className="community-button secondary mt-6"
             >
-              {c.repository}
+              {c.projectLink}
             </a>
           )}
           {contribute && project.review_note && (
@@ -95,7 +97,7 @@ export default async function ProjectPage({
           <h2>{c.team}</h2>
           <div className="community-team">
             {members.map((m) => (
-              <Link href={`/makers/${m.id}`} key={m.id}>
+              <Link href={makerPath(m.username)} key={m.id}>
                 {m.name}
                 {m.id === project.owner_id ? ` · ${c.owner}` : ""}
               </Link>
@@ -127,6 +129,12 @@ export default async function ProjectPage({
           )}
         </section>
       </div>
+      {project.writeup && (
+        <section className="community-section">
+          <h2>{c.writeup}</h2>
+          <FormattedText className="project-writeup" text={project.writeup} />
+        </section>
+      )}
       <section className="community-section">
         <h2>{c.updates}</h2>
         {updates.length ? (

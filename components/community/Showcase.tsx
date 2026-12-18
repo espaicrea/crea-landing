@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { makerPath } from "@/lib/community/handles";
 import { projects, publicMakers, stats } from "@/lib/community/queries";
 import { communityCopy } from "@/lib/community/locale";
 import { ProjectCard, MakerCard, StatsGrid } from "./ui";
@@ -16,14 +17,28 @@ export default async function Showcase() {
     <section id="projects" className="community-section bg-mondrian-white">
       <h2>{c.impact}</h2>
       <StatsGrid stats={counts} c={c} />
-      <p className="community-hint mb-8">{c.statsHint}</p>
       {featured.length > 0 && (
         <>
           <h2>{c.featuredProjects}</h2>
           <div className="community-grid mb-8">
-            {featured.map((p) => (
-              <ProjectCard key={p.id} project={p} c={c} />
-            ))}
+            {featured.map((project) => {
+              const creator = people.find((person) => person.id === project.owner_id);
+              return (
+                <ProjectCard
+                  key={project.id}
+                  project={project}
+                  c={c}
+                  byline={creator ? (
+                    <Link
+                      href={makerPath(creator.username)}
+                      className="w-fit text-sm font-bold text-mondrian-blue"
+                    >
+                      {creator.name}
+                    </Link>
+                  ) : null}
+                />
+              );
+            })}
           </div>
         </>
       )}

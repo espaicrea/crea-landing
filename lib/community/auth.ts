@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { createHash, randomBytes } from "node:crypto";
-import { configured, pool } from "./db";
+import { configured, pool, type Database } from "./db";
 import type { User } from "./types";
 export const SESSION_COOKIE = "crea-session";
 export const hashToken = (token: string) =>
@@ -30,16 +30,25 @@ export const viewer = cache(async (): Promise<User | null> => {
   );
   return rows[0] ?? null;
 });
-export async function createSession(userId: string) {
+export async function issueSession(
+  db: Database,
+  userId: string,
+  github = false,
+) {
   const token = randomBytes(32).toString("base64url");
-  await pool().query(
-    "INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 days')",
-    [hashToken(token), userId],
+  await db.query(
+    `INSERT INTO auth_sessions(token_hash,user_id,expires_at,github_verified_at)
+     VALUES($1,$2,now()+interval '30 days',CASE WHEN $3 THEN now() END)`,
+    [hashToken(token), userId, github],
   );
+  await db.query("DELETE FROM auth_sessions WHERE expires_at<now()");
+  return token;
+}
+
+export async function setSessionCookie(token: string) {
   (await cookies()).set(
     SESSION_COOKIE,
     token,
     cookieOptions(60 * 60 * 24 * 30),
   );
-  await pool().query("DELETE FROM auth_sessions WHERE expires_at<now()");
 }

@@ -18,6 +18,7 @@ COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nextjs /app/public ./public
 COPY --from=builder --chown=nextjs:nextjs /app/scripts/migrate.mjs ./scripts/migrate.mjs
+COPY --from=builder --chown=nextjs:nextjs /app/deploy/check.mjs ./deploy/check.mjs
 COPY --from=builder --chown=nextjs:nextjs /app/db ./db
 USER nextjs
 EXPOSE 3000

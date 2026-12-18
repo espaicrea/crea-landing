@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { makerPath } from "@/lib/community/handles";
 import { redirect } from "next/navigation";
 import { viewer } from "@/lib/community/auth";
 import { pool } from "@/lib/community/db";
@@ -14,6 +15,7 @@ import {
   Heading,
   StatsGrid,
   ProjectForm,
+  ProjectBanner,
   SessionForm,
   ModerationForm,
   FeatureForm,
@@ -24,6 +26,7 @@ import {
 } from "@/components/community/ui";
 import SubmissionView from "@/components/community/SubmissionView";
 import ActionForm from "@/components/community/ActionForm";
+import FormattedText from "@/components/community/FormattedText";
 
 export async function generateMetadata() {
   return communityMetadata("admin");
@@ -78,7 +81,9 @@ export default async function AdminPage() {
             <summary>
               {c.projects}: {p.title}
             </summary>
-            <p className="whitespace-pre-wrap">{p.description}</p>
+            <ProjectBanner project={p} />
+            <FormattedText text={p.description} />
+            {p.writeup && <FormattedText className="project-writeup mt-4" text={p.writeup} />}
             {p.repo_url && (
               <a className="underline" href={p.repo_url}>
                 {p.repo_url}
@@ -182,7 +187,7 @@ export default async function AdminPage() {
             </summary>
             <Link
               className="community-button secondary mb-4"
-              href={`/makers/${u.id}`}
+              href={makerPath(u.username)}
             >
               {c.profile}
             </Link>

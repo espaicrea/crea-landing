@@ -27,12 +27,12 @@ services:
     image: crea-app:local
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"
+      - 3000:3000
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       APP_URL: ${APP_URL:?Set APP_URL in .env}
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Set GITHUB_CLIENT_ID in .env}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?Set GITHUB_CLIENT_SECRET in .env}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       ADMIN_GITHUB_IDS: ${ADMIN_GITHUB_IDS:-}
       UPLOAD_DIR: /app/data/uploads
     volumes:
@@ -48,7 +48,8 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
-      interval: 30s
+      start_period: 15s
+      interval: 15s
       timeout: 10s
       retries: 3
 volumes:

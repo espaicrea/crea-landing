@@ -160,8 +160,21 @@ export async function makerWork(
   );
   return { own: own.rows, work: work.rows };
 }
-export async function makerById(
-  makerId: string,
+export function makerById(id: string, user: User | null, db?: Database) {
+  return findMaker("u.id", id, user, db);
+}
+
+export function makerByUsername(
+  username: string,
+  user: User | null,
+  db?: Database,
+) {
+  return findMaker("h.username", username.toLowerCase(), user, db);
+}
+
+async function findMaker(
+  column: "u.id" | "h.username",
+  value: string,
   user: User | null,
   db?: Database,
 ): Promise<User | null> {
@@ -169,8 +182,10 @@ export async function makerById(
   return (
     (
       await (db || pool()).query<User>(
-        `SELECT u.* FROM users u WHERE u.id=$1 AND (($3 OR u.id=$2) OR (NOT u.suspended AND (EXISTS(SELECT 1 FROM project_members pm JOIN projects p ON p.id=pm.project_id WHERE pm.user_id=u.id AND ${publicProjectSQL()}) OR EXISTS(SELECT 1 FROM submission_credits c JOIN submissions s ON s.id=c.submission_id JOIN projects p ON p.id=s.project_id WHERE c.user_id=u.id AND ${publicSubmissionSQL()}) OR EXISTS(SELECT 1 FROM project_members a JOIN project_members b ON a.project_id=b.project_id WHERE a.user_id=u.id AND b.user_id=$2))))`,
-        [makerId, user?.id ?? null, user?.role === "admin"],
+        `SELECT u.* FROM users u
+         ${column === "h.username" ? "JOIN user_handles h ON h.user_id=u.id" : ""}
+         WHERE ${column}=$1 AND (($3 OR u.id=$2) OR (NOT u.suspended AND (EXISTS(SELECT 1 FROM project_members pm JOIN projects p ON p.id=pm.project_id WHERE pm.user_id=u.id AND ${publicProjectSQL()}) OR EXISTS(SELECT 1 FROM submission_credits c JOIN submissions s ON s.id=c.submission_id JOIN projects p ON p.id=s.project_id WHERE c.user_id=u.id AND ${publicSubmissionSQL()}) OR EXISTS(SELECT 1 FROM project_members a JOIN project_members b ON a.project_id=b.project_id WHERE a.user_id=u.id AND b.user_id=$2))))`,
+        [value, user?.id ?? null, user?.role === "admin"],
       )
     ).rows[0] ?? null
   );

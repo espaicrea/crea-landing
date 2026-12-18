@@ -6,9 +6,9 @@ import { canManageProject } from "./policy";
 const uuid = z.string().uuid();
 const text = (max: number, min = 1) => z.string().trim().min(min).max(max);
 const visibility = z.enum(["public", "private"]);
-const repo = z.union([
+const projectLink = z.union([
   z.literal(""),
-  z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/),
+  z.url({ protocol: /^https?$/ }),
 ]);
 const luma = z.union([
   z.literal(""),
@@ -25,7 +25,9 @@ const luma = z.union([
 const projectSchema = z.object({
   title: text(120),
   description: text(12000),
-  repo_url: repo,
+  writeup: text(50000, 0).optional(),
+  banner_alt: text(300, 0).optional(),
+  repo_url: projectLink,
   visibility,
 });
 const submissionSchema = z.object({
@@ -102,21 +104,28 @@ export async function saveProject(
   db: Database,
   user: User,
   data: Record<string, unknown>,
+  uploadedBannerId?: string,
 ) {
   const values = parse(projectSchema, data);
+  const removedImages: string[] = [];
   const projectId = data.id ? id(data.id) : randomUUID();
   if (data.id) {
     const project = await projectAccess(db, user, projectId, true);
     if (project.version !== Number(data.version))
       throw new DomainError("conflict");
+    const bannerId = uploadedBannerId ?? (data.remove_banner === "yes" ? null : project.banner_id);
+    if (project.banner_id && bannerId !== project.banner_id) removedImages.push(project.banner_id);
     await db.query(
-      `UPDATE projects SET title=$2,description=$3,repo_url=$4,visibility=$5,status='pending',featured=false,review_note='',version=version+1,updated_at=now() WHERE id=$1`,
+      `UPDATE projects SET title=$2,description=$3,repo_url=$4,visibility=$5,writeup=$6,banner_id=$7,banner_alt=$8,status='pending',featured=false,review_note='',version=version+1,updated_at=now() WHERE id=$1`,
       [
         projectId,
         values.title,
         values.description,
         values.repo_url,
         values.visibility,
+        values.writeup ?? project.writeup,
+        bannerId,
+        bannerId ? (values.banner_alt ?? project.banner_alt) : "",
       ],
     );
   } else {
@@ -131,7 +140,7 @@ export async function saveProject(
     )
       throw new DomainError("memberMissing");
     await db.query(
-      `INSERT INTO projects(id,owner_id,title,description,repo_url,visibility,status) VALUES($1,$2,$3,$4,$5,$6,'pending')`,
+      `INSERT INTO projects(id,owner_id,title,description,repo_url,visibility,writeup,banner_id,banner_alt,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending')`,
       [
         projectId,
         ownerId,
@@ -139,6 +148,9 @@ export async function saveProject(
         values.description,
         values.repo_url,
         values.visibility,
+        values.writeup ?? "",
+        uploadedBannerId ?? null,
+        uploadedBannerId ? (values.banner_alt ?? "") : "",
       ],
     );
     await db.query(
@@ -147,7 +159,7 @@ export async function saveProject(
     );
   }
   await audit(db, user, "save_project", projectId);
-  return projectId;
+  return { projectId, removedImages };
 }
 export async function changeMember(
   db: Database,

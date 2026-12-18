@@ -1,11 +1,9 @@
 "use client";
-import { useActionState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { startTransition, useActionState, type ReactNode } from "react";
 import { communityAction } from "@/app/community-actions";
 import { dictionary } from "@/lib/community/i18n";
 import { useLanguage } from "@/components/LanguageProvider";
-function Submit({ label }: { label?: string }) {
-  const { pending } = useFormStatus();
+function Submit({ label, pending }: { label?: string; pending: boolean }) {
   const { locale } = useLanguage(),
     c = dictionary(locale);
   return (
@@ -29,11 +27,22 @@ export default function ActionForm({
   const { locale } = useLanguage(),
     c = dictionary(locale);
   return (
-    <form action={submit} className="community-form" aria-busy={pending}>
+    <form
+      action={submit}
+      className="community-form"
+      aria-busy={pending}
+      onSubmit={action === "project" || action === "submission" ? (event) => {
+        // React resets uncontrolled inputs even when the server returns a validation error.
+        // Dispatch manually to keep the draft until a successful save redirects.
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        startTransition(() => submit(data));
+      } : undefined}
+    >
       <input type="hidden" name="action" value={action} />
       <fieldset disabled={pending} className="contents">
         {children}
-        {!customSubmit && <Submit label={label} />}
+        {!customSubmit && <Submit label={label} pending={pending} />}
       </fieldset>
       {state.error && (
         <p role="alert" className="community-alert">

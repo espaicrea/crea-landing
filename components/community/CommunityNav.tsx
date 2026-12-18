@@ -4,13 +4,7 @@ import { usePathname } from "next/navigation";
 import { useLanguage } from "@/components/LanguageProvider";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { dictionary } from "@/lib/community/i18n";
-export default function CommunityNav({
-  signedIn,
-  admin,
-}: {
-  signedIn: boolean;
-  admin: boolean;
-}) {
+export default function CommunityNav({ admin }: { admin: boolean }) {
   const { locale } = useLanguage(),
     c = dictionary(locale),
     pathname = usePathname();
@@ -18,10 +12,6 @@ export default function CommunityNav({
     { href: "/projects", label: c.projects },
     { href: "/sessions", label: c.sessions },
     { href: "/makers", label: c.makers },
-    {
-      href: signedIn ? "/dashboard" : "/login",
-      label: signedIn ? c.dashboard : c.login,
-    },
     ...(admin ? [{ href: "/admin", label: c.admin }] : []),
   ];
   return (
@@ -30,7 +20,7 @@ export default function CommunityNav({
         <Link
           key={l.href}
           href={l.href}
-          aria-current={pathname.startsWith(l.href) ? "page" : undefined}
+          aria-current={pathname === l.href || pathname.startsWith(l.href + "/") ? "page" : undefined}
         >
           {l.label}
         </Link>

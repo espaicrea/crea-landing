@@ -1,8 +1,11 @@
 import Image from "next/image";
 import Link from "next/link";
+import { makerPath } from "@/lib/community/handles";
 import { credits, media } from "@/lib/community/queries";
 import type { Session, Submission, User } from "@/lib/community/types";
 import ActionForm from "./ActionForm";
+import FormattedText from "./FormattedText";
+import FormattingField from "./FormattingField";
 import {
   Field,
   Hidden,
@@ -33,7 +36,7 @@ export async function SubmissionForm({
     : team.filter((u) => u.id === currentUser);
   const photos = submission ? await media(submission.id) : [];
   return (
-    <ActionForm action="submission" label={submission ? c.save : c.newUpdate}>
+    <ActionForm key={submission?.version} action="submission" label={submission ? c.save : c.newUpdate}>
       <Hidden name="project_id" value={projectId} />
       {submission ? (
         <>
@@ -67,15 +70,14 @@ export async function SubmissionForm({
           defaultValue={submission?.title}
         />
       </Field>
-      <Field label={c.body}>
-        <textarea
-          name="body"
-          required
-          maxLength={12000}
-          rows={6}
-          defaultValue={submission?.body}
-        />
-      </Field>
+      <FormattingField
+        label={c.body}
+        name="body"
+        required
+        maxLength={12000}
+        rows={6}
+        defaultValue={submission?.body}
+      />
       <Visibility value={submission?.visibility} c={c} />
       <fieldset className="community-credit-box">
         <legend>{c.credits}</legend>
@@ -150,7 +152,7 @@ export default async function SubmissionView({
       <div className="community-update-body">
         <h3>{submission.title}</h3>
         {canEdit && <State item={submission} c={c} />}
-        <p className="whitespace-pre-wrap break-words">{submission.body}</p>
+        <FormattedText text={submission.body} />
         <div className="community-photos">
           {photos.map((photo) => (
             <a
@@ -175,7 +177,7 @@ export default async function SubmissionView({
           {people.map((u, i) => (
             <span key={u.id}>
               {i > 0 ? ", " : ""}
-              <Link href={`/makers/${u.id}`}>{u.name}</Link>
+              <Link href={makerPath(u.username)}>{u.name}</Link>
             </span>
           ))}
         </p>

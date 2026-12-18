@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { appUrl, cookieOptions } from "@/lib/community/auth";
+import { appUrl, cookieOptions, viewer } from "@/lib/community/auth";
 export async function GET() {
   const base = appUrl();
   if (
@@ -13,7 +13,13 @@ export async function GET() {
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const jar = await cookies();
-  jar.set("crea-oauth-state", state, cookieOptions(600));
+  const user = await viewer();
+  // Bind an in-session verification to the original community account.
+  jar.set(
+    "crea-oauth-state",
+    user ? `${state}.${user.id}` : state,
+    cookieOptions(600),
+  );
   jar.set("crea-oauth-verifier", verifier, cookieOptions(600));
   const url = new URL("https://github.com/login/oauth/authorize");
   url.search = new URLSearchParams({

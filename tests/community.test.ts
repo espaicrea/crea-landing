@@ -1,3 +1,4 @@
+import { applyMigrations } from "./migrations";
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -13,11 +14,15 @@ import { publicSubmission } from "../lib/community/policy";
 import { reportData, renderReport } from "../lib/community/reports";
 import { dictionary } from "../lib/community/i18n";
 import { prepareImages } from "../lib/community/uploads";
+import { authenticateLocal } from "../lib/community/local-auth";
+import { updateAccount } from "../lib/community/account";
+import { usernameConflict } from "../lib/community/handles";
 const pg = new PGlite();
 const db: Database = pg;
 const maker = (role: "maker" | "admin" = "maker"): User => ({
   id: randomUUID(),
   github_id: randomUUID(),
+  github_login: null,
   username: `u${randomUUID().slice(0, 8)}`,
   name: "Maker",
   bio: "",
@@ -85,19 +90,14 @@ async function approveUpdate(s: Submission) {
   });
 }
 before(async () => {
-  await pg.exec(
-    await readFile(
-      new URL("../db/migrations/001_initial.sql", import.meta.url),
-      "utf8",
-    ),
-  );
+  await applyMigrations(pg);
 });
 after(async () => {
   await pg.close();
 });
 beforeEach(async () => {
   await pg.exec(
-    "TRUNCATE users,sessions,projects,auth_sessions,audit_log CASCADE",
+    "TRUNCATE users,sessions,projects,auth_sessions,audit_log,local_auth_attempts CASCADE",
   );
   [owner, member, stranger, admin] = [
     maker(),
@@ -121,16 +121,184 @@ beforeEach(async () => {
     registrations: null,
     notes: "Do not export this private note",
   });
-  projectId = await service.saveProject(db, owner, {
+  ({ projectId } = await service.saveProject(db, owner, {
     title: "Test project",
     description: "A community project",
     repo_url: "https://github.com/crea/project",
     visibility: "public",
-  });
+  }));
   await service.changeMember(db, owner, {
     project_id: projectId,
     username: member.username,
   });
+});
+test("local credentials stay separate from profiles and GitHub identities", async () => {
+  const form = new FormData();
+  const password = " a long passphrase ";
+  form.set("mode", "register");
+  form.set("username", " Maker_24 ");
+  form.set("role", "admin");
+  form.set("password", "short");
+  assert.deepEqual(await authenticateLocal(db, form), { error: "passwordHint" });
+  form.set("password", password);
+  assert.deepEqual(await authenticateLocal(db, form), { error: "passwordMismatch" });
+  form.set("confirmPassword", password);
+  const result = await authenticateLocal(db, form);
+  assert.ok("userId" in result);
+  const user = (await db.query<User>("SELECT * FROM users WHERE id=$1", [result.userId])).rows[0];
+  assert.equal(user.username, "maker_24");
+  assert.equal(user.role, "maker");
+  assert.equal(user.github_id, null);
+  assert.ok(!("password_hash" in user));
+  const { rows } = await db.query("SELECT password_hash FROM local_credentials");
+  assert.equal(rows.length, 1);
+  assert.ok(!rows[0].password_hash.includes(password));
+  await service.changeMember(db, owner, { project_id: projectId, username: "@MAKER_24" });
+  assert.equal((await q.makerById(user.id, owner, db))?.username, user.username);
+  for (const username of ["MAKER_24", admin.username]) {
+    form.set("username", username);
+    assert.deepEqual(await authenticateLocal(db, form), { error: "usernameTaken" });
+  }
+  form.set("mode", "login");
+  assert.deepEqual(await authenticateLocal(db, form), { error: "invalidCredentials" });
+  form.set("username", "Maker_24");
+  assert.deepEqual(await authenticateLocal(db, form), result);
+  form.set("password", password.trim());
+  assert.deepEqual(await authenticateLocal(db, form), { error: "invalidCredentials" });
+  form.set("password", password);
+  await service.manageUser(db, admin, { id: user.id, role: "maker", suspended: "yes" });
+  assert.deepEqual(await authenticateLocal(db, form), { error: "invalidCredentials" });
+});
+test("GitHub makers can rename, add a password and disconnect on the same account", async () => {
+  const session = "account-session";
+  const password = "a local test passphrase";
+  const change = (values: Record<string, string>) => {
+    const form = new FormData();
+    for (const [k,v] of Object.entries(values)) form.set(k,v);
+    return tx(() => updateAccount(db, owner.id, session, form));
+  };
+  const rename = { action: "rename", username: " New_Name " };
+  const disconnect = { action: "disconnect", currentPassword: password, confirm: "yes" };
+  const add = { action: "password", password, confirmPassword: password };
+  await db.query("INSERT INTO auth_sessions VALUES ($1,$2,now()+interval '1 day',now()-interval '1 hour')", [session,owner.id]);
+  assert.equal(await change(rename), "verifyRequired");
+  assert.equal(await change(add), "verifyRequired");
+  await db.query("UPDATE auth_sessions SET github_verified_at=now()");
+  assert.equal(await change(disconnect), "forbidden");
+  assert.equal(await change({ ...rename, username: "invalid.name" }), "usernameHint");
+  await assert.rejects(change({...rename,username: member.username}), usernameConflict);
+  assert.equal(await change(rename), null);
+  assert.equal((await q.makerByUsername(owner.username, owner, db))?.username, "new_name");
+  assert.equal(await q.makerByUsername(owner.username, null, db), null);
+  assert.equal((await q.makerByUsername("new_name", owner, db))?.id, owner.id);
+  await assert.rejects(db.query("UPDATE users SET username=$1 WHERE id=$2", [owner.username,member.id]), usernameConflict);
+  assert.equal(await change({...add,confirmPassword: "different"}), "passwordMismatch");
+  assert.equal(await change(add), null);
+  assert.equal(await change(disconnect), "forbidden");
+  const login = new FormData();
+  login.set("mode", "login");
+  login.set("username", owner.username);
+  login.set("password", password);
+  assert.deepEqual(await authenticateLocal(db, login), {error:"invalidCredentials"});
+  login.set("username","new_name");
+  assert.deepEqual(await authenticateLocal(db, login), { userId: owner.id });
+  await db.query("INSERT INTO auth_sessions VALUES ($1,$2,now()+interval '1 day')", [session,owner.id]);
+  assert.equal(await change({ ...rename, username: "next-name" }), "wrongPassword");
+  assert.equal(await change({...disconnect,confirm:"no"}), "forbidden");
+  assert.equal(await change({...disconnect,currentPassword: "the wrong passphrase"}), "wrongPassword");
+  assert.equal(await change(disconnect), null);
+  const detached = await q.makerById(owner.id, owner, db);
+  assert.equal(detached?.github_id, null);
+  assert.equal(detached?.github_login, null);
+  assert.equal(detached?.role, owner.role);
+  assert.equal((await getProject()).owner_id, owner.id);
+  assert.deepEqual(await authenticateLocal(db, login), { userId: owner.id });
+});
+test("password users can change their handle and password without losing their role", async () => {
+  const session = "admin-session";
+  const password = "a local test passphrase";
+  const next = "a different local passphrase";
+  await db.query("UPDATE users SET username='admin.1234' WHERE id=$1", [admin.id]);
+  await db.query("INSERT INTO auth_sessions VALUES ($1,$2,now()+interval '1 day',now())", [session,admin.id]);
+  const form = new FormData();
+  const save = () => tx(() => updateAccount(db, admin.id, session, form));
+  form.set("action","password");
+  form.set("password",password);
+  form.set("confirmPassword",password);
+  assert.equal(await save(), null);
+  const login = new FormData();
+  login.set("mode", "login");
+  login.set("username","admin.1234");
+  login.set("password",password);
+  assert.deepEqual(await authenticateLocal(db, login), {userId:admin.id});
+  await db.query("INSERT INTO auth_sessions VALUES ($1,$2,now()+interval '1 day')", [session,admin.id]);
+  form.set("action","rename");
+  form.set("username","New-Admin");
+  form.set("currentPassword",next);
+  assert.equal(await save(), "wrongPassword");
+  form.set("currentPassword",password);
+  assert.equal(await save(), null);
+  assert.equal((await q.makerByUsername("new-admin",admin,db))?.role, "admin");
+  form.set("action","password");
+  form.set("password",next);
+  form.set("confirmPassword",next);
+  assert.equal(await save(), null);
+  login.set("username","new-admin");
+  assert.deepEqual(await authenticateLocal(db, login), {error:"invalidCredentials"});
+  login.set("password",next);
+  assert.deepEqual(await authenticateLocal(db, login), {userId:admin.id});
+});
+test("local sign-in limits attempts per normalized username until the window expires", async () => {
+  const form = new FormData();
+  form.set("mode", "login");
+  form.set("username", "Alice");
+  form.set("password", "an incorrect password");
+  await db.query("INSERT INTO local_auth_attempts VALUES ('login:alice',10,now()+interval '1 minute')");
+  assert.deepEqual(await authenticateLocal(db, form), { error: "tooManyAttempts" });
+  await db.query("UPDATE local_auth_attempts SET expires_at = now() - interval '1 minute'");
+  assert.deepEqual(await authenticateLocal(db, form), { error: "invalidCredentials" });
+});
+test("project links accept websites and can be cleared, but reject non-web URLs", async () => {
+  for (const repo_url of ["https://example.org/demo?lang=ca#intro", "http://example.org", ""]) {
+    await service.saveProject(db, owner, { ...(await getProject()), repo_url });
+    assert.equal((await getProject()).repo_url, repo_url);
+  }
+  for (const repo_url of ["javascript:alert(1)", "mailto:test@example.org", "invalid"]) {
+    await assert.rejects(
+      service.saveProject(db, owner, { ...(await getProject()), repo_url }),
+      { code: "invalid" },
+    );
+  }
+});
+test("project edits keep the banner and write-up unless explicitly cleared", async () => {
+  const banner = randomUUID();
+  const writeup = "First paragraph.\n\nSecond paragraph.";
+  await service.saveProject(db, owner, {
+    ...(await getProject()), writeup, banner_alt: "Prototype",
+  }, banner);
+  const withBanner = await getProject();
+  await assert.rejects(service.saveProject(db, member, {
+    ...withBanner, remove_banner: "yes",
+  }), { code: "forbidden" });
+  await assert.rejects(service.saveProject(db, owner, {
+    ...withBanner, writeup: "x".repeat(50001),
+  }), { code: "invalid" });
+  const result = await service.saveProject(db, owner, {
+    ...withBanner, writeup: undefined, banner_alt: undefined, title: "New title",
+  });
+  assert.deepEqual(result.removedImages, []);
+  const updated = await getProject();
+  assert.equal(updated.banner_id, banner);
+  assert.equal(updated.banner_alt, "Prototype");
+  assert.equal(updated.writeup, writeup);
+  const cleared = await service.saveProject(db, owner, {
+    ...updated, writeup: "", remove_banner: "yes",
+  });
+  assert.deepEqual(cleared.removedImages, [banner]);
+  const final = await getProject();
+  assert.equal(final.banner_id, null);
+  assert.equal(final.banner_alt, "");
+  assert.equal(final.writeup, "");
 });
 test("public visibility requires both project and submission approval", () => {
   for (const pv of ["public", "private"] as const)
@@ -392,6 +560,10 @@ test("images are decoded, resized and stripped of metadata; invalid uploads fail
 });
 
 test("maker profiles expose private work only to teammates and admins", async () => {
+  assert.equal(await q.makerByUsername(member.username, null, db), null);
+  assert.equal(await q.makerByUsername(member.username, stranger, db), null);
+  assert.equal((await q.makerByUsername(member.username.toUpperCase(), owner, db))?.id, member.id);
+  assert.equal((await q.makerByUsername(member.username, admin, db))?.id, member.id);
   assert.equal(await q.makerById(member.id, null, db), null);
   assert.equal(await q.makerById(member.id, stranger, db), null);
   assert.equal((await q.makerById(member.id, owner, db))?.id, member.id);

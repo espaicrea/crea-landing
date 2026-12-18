@@ -6,8 +6,8 @@ export default async function SiteHeader() {
   const user = await viewer();
   return (
     <>
-      <NavBar />
-      <CommunityNav signedIn={!!user} admin={user?.role === "admin"} />
+      <NavBar signedIn={!!user} />
+      <CommunityNav admin={user?.role === "admin"} />
     </>
   );
 }

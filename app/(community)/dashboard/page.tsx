@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { viewer } from "@/lib/community/auth";
+import { makerPath } from "@/lib/community/handles";
 import { projects } from "@/lib/community/queries";
 import { communityCopy, communityMetadata } from "@/lib/community/locale";
 import {
@@ -9,18 +11,37 @@ import {
   Field,
 } from "@/components/community/ui";
 import ActionForm from "@/components/community/ActionForm";
+import AccountSettings from "./AccountSettings";
 
 export async function generateMetadata() {
   return communityMetadata("dashboard");
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; updated?: string }>;
+}) {
   const user = await viewer();
   if (!user) redirect("/login");
   const [list, c] = await Promise.all([projects(user, true), communityCopy()]);
   return (
     <>
-      <Heading eyebrow={`@${user.username}`} title={c.dashboard} />
+      <Heading
+        eyebrow={
+          <Link
+            className="underline underline-offset-4 hover:text-mondrian-blue"
+            href={makerPath(user.username)}
+          >
+            {`@${user.username}`}
+          </Link>
+        }
+        title={c.dashboard}
+      >
+        <a className="community-button secondary" href="#account">
+          {c.accountSettings}
+        </a>
+      </Heading>
       <section className="community-section">
         <h2>{c.projects}</h2>
         {list.length ? (
@@ -58,11 +79,9 @@ export default async function DashboardPage() {
               />
             </Field>
           </ActionForm>
-          <div className="mt-8">
-            <ActionForm action="logout" label={c.logout} />
-          </div>
         </section>
       </div>
+      <AccountSettings user={user} c={c} params={await searchParams} />
     </>
   );
 }

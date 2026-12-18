@@ -62,7 +62,6 @@ export default async function SessionPage({
           {session.submissions_open ? c.openHint : c.closedHint}
         </p>
         <StatsGrid stats={counts} c={c} />
-        <p className="community-hint">{c.statsHint}</p>
         <div className="community-columns mt-6">
           <p>
             <strong>{c.attendance}:</strong> {session.attendance ?? c.unknown}
