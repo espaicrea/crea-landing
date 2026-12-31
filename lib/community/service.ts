@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Database } from "./db";
 import { DomainError, type Project, type Submission, type User } from "./types";
+import { validProjectSlug } from "./handles";
 import { canManageProject } from "./policy";
 import { networks, profileUrl } from "./social";
 const uuid = z.string().uuid();
@@ -108,6 +109,9 @@ export async function saveProject(
   uploadedBannerId?: string,
 ) {
   const values = parse(projectSchema, data);
+  const slug = String(data.slug ?? "").trim().toLowerCase();
+  if (slug && !validProjectSlug(slug)) throw new DomainError("invalidProjectSlug");
+  let projectSlug: string;
   const removedImages: string[] = [];
   const projectId = data.id ? id(data.id) : randomUUID();
   if (data.id) {
@@ -116,8 +120,8 @@ export async function saveProject(
       throw new DomainError("conflict");
     const bannerId = uploadedBannerId ?? (data.remove_banner === "yes" ? null : project.banner_id);
     if (project.banner_id && bannerId !== project.banner_id) removedImages.push(project.banner_id);
-    await db.query(
-      `UPDATE projects SET title=$2,description=$3,repo_url=$4,visibility=$5,writeup=$6,banner_id=$7,banner_alt=$8,status='pending',featured=false,review_note='',version=version+1,updated_at=now() WHERE id=$1`,
+    const updated = await db.query<{ slug: string }>(
+      `UPDATE projects SET slug=$9,title=$2,description=$3,repo_url=$4,visibility=$5,writeup=$6,banner_id=$7,banner_alt=$8,status='pending',featured=false,review_note='',version=version+1,updated_at=now() WHERE id=$1 RETURNING slug`,
       [
         projectId,
         values.title,
@@ -127,8 +131,10 @@ export async function saveProject(
         values.writeup ?? project.writeup,
         bannerId,
         bannerId ? (values.banner_alt ?? project.banner_alt) : "",
+        slug || project.slug,
       ],
     );
+    projectSlug = updated.rows[0].slug;
   } else {
     const ownerId =
       user.role === "admin" && data.owner_id ? id(data.owner_id) : user.id;
@@ -140,8 +146,8 @@ export async function saveProject(
       ).rows.length
     )
       throw new DomainError("memberMissing");
-    await db.query(
-      `INSERT INTO projects(id,owner_id,title,description,repo_url,visibility,writeup,banner_id,banner_alt,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending')`,
+    const created = await db.query<{ slug: string }>(
+      `INSERT INTO projects(id,owner_id,title,description,repo_url,visibility,writeup,banner_id,banner_alt,status,slug) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10) RETURNING slug`,
       [
         projectId,
         ownerId,
@@ -152,15 +158,17 @@ export async function saveProject(
         values.writeup ?? "",
         uploadedBannerId ?? null,
         uploadedBannerId ? (values.banner_alt ?? "") : "",
+        slug || null,
       ],
     );
+    projectSlug = created.rows[0].slug;
     await db.query(
       "INSERT INTO project_members(project_id,user_id) VALUES($1,$2)",
       [projectId, ownerId],
     );
   }
   await audit(db, user, "save_project", projectId);
-  return { projectId, removedImages };
+  return { projectId, projectSlug, removedImages };
 }
 export async function changeMember(
   db: Database,
@@ -297,7 +305,7 @@ export async function saveSubmission(
       image.alt,
     ]);
   await audit(db, user, "save_submission", submissionId);
-  return { projectId: project.id, removedImages };
+  return { projectId: project.id, projectSlug: project.slug, removedImages };
 }
 export async function saveSession(
   db: Database,

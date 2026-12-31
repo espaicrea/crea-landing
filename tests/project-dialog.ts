@@ -31,6 +31,11 @@ export async function checkProjectDialog(
   assert.ok(await description.isVisible());
   await description.fill("A **working** draft");
   await next.click();
+  const slug = dialog.locator('[name="slug"]');
+  await slug.fill("not/a/path");
+  await next.click();
+  assert.ok(await slug.isVisible());
+  await slug.fill("mobile-demo");
   await url.fill("ftp://example.org");
   await next.click();
   assert.ok(await url.isVisible());
@@ -83,7 +88,7 @@ export async function checkProjectDialog(
   assert.ok(await dialog.locator('[value="public"]').isChecked());
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await finish.click();
-  await page.waitForURL(/\/projects\/[a-f0-9-]+$/);
+  await page.waitForURL(base + "/projects/mobile-demo");
   await page
     .getByRole("heading", { name: "Mobile project", exact: true })
     .waitFor();

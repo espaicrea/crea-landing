@@ -1,11 +1,11 @@
 import Image from "next/image";
 import BannerField from "./BannerField";
-import NewProjectDialog from "./NewProjectDialog";
+import CreationDialog from "./CreationDialog";
 import Avatar from "./Avatar";
 import FormattedText from "./FormattedText";
 import FormattingField from "./FormattingField";
 import Link from "next/link";
-import { makerPath } from "@/lib/community/handles";
+import { makerPath, projectPath } from "@/lib/community/handles";
 import type { ReactNode } from "react";
 import type { Project, Session, Submission, User } from "@/lib/community/types";
 import type { Key } from "@/lib/community/i18n";
@@ -116,7 +116,7 @@ export function ProjectCard({
       <div className="community-card-body">
         {byline}
         <h3>
-          <Link href={`/projects/${project.id}`}>{project.title}</Link>
+          <Link href={projectPath(project.slug)}>{project.title}</Link>
         </h3>
         <FormattedText text={project.description} className="line-clamp-3" />
         {showStatus && <State item={project} c={c} />}
@@ -238,6 +238,23 @@ export function ProjectForm({
   );
   const details = (
     <>
+      <Field
+        label={project ? c.projectSlug : `${c.projectSlug} (${c.optional})`}
+        hint={project ? c.projectSlugEditHint : c.projectSlugHint}
+      >
+        <span className="flex flex-wrap items-center gap-1">
+          <span className="text-sm">espaicrea.cat/projects/</span>
+          <input
+            className="min-w-0 flex-[1_1_10rem]"
+            name="slug"
+            maxLength={60}
+            defaultValue={project?.slug}
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="plantify"
+          />
+        </span>
+      </Field>
       <BannerField id={project?.banner_id} alt={project?.banner_alt} />
       <FormattingField
         label={`${c.writeup} (${c.optional})`}
@@ -256,7 +273,11 @@ export function ProjectForm({
       </Field>
     </>
   );
-  if (!project) return <NewProjectDialog basics={basics} details={details} />;
+  if (!project) {
+    return (
+      <CreationDialog action="project" basics={basics} details={details} />
+    );
+  }
 
   return (
     <ActionForm key={project.version} action="project" label={c.save}>

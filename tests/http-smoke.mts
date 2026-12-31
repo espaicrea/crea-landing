@@ -115,6 +115,11 @@ try {
       "INSERT INTO users(id,github_id,username,name,role) VALUES($1,$2,$3,$4,$5)",
       [id, id, username, username, role],
     );
+  // Migrate a project created before readable addresses existed.
+  await db.query(
+    "INSERT INTO projects(id,owner_id,title,description,visibility,status,featured) VALUES($1,$2,'PUBLIC PROJECT','A real public project','public','approved',true)",
+    [project, owner],
+  );
   await migrate();
   assert.equal((await migrate()).stdout, "");
   const legacy = await db.query(
@@ -129,10 +134,6 @@ try {
         who === "admin" ? admin : owner,
       ],
     );
-  await db.query(
-    "INSERT INTO projects(id,owner_id,title,description,visibility,status,featured) VALUES($1,$2,'PUBLIC PROJECT','A real public project','public','approved',true)",
-    [project, owner],
-  );
   await db.query("INSERT INTO project_members VALUES($1,$2)", [project, owner]);
   await db.query(
     "INSERT INTO sessions(id,number,title,date,notes) VALUES($1,14,'CREA SESSION','2026-11-20','INTERNAL NOTE NEVER PUBLIC')",
@@ -321,13 +322,21 @@ try {
   assert.equal((await get("/@admin", "admin")).status, 200);
   assert.ok((await text("/admin", "admin")).includes('href="/@admin"'));
   assert.ok(!showcase.includes(">Featured</p>"));
-  const publicProject = await text(`/projects/${project}`);
+  const oldProject = await get(`/projects/${project}?session=${session}`);
+  assert.equal(oldProject.status, 307);
+  assert.equal(oldProject.headers.get("location"), `/projects/public-project?session=${session}`);
+  assert.equal((await get("/projects/PUBLIC-PROJECT")).headers.get("location"), "/projects/public-project");
+  assert.equal((await get("/projects/bad--slug")).status, 404);
+  const publicProject = await text("/projects/public-project");
+  assert.ok(publicProject.includes('href="https://espaicrea.cat/projects/public-project"'));
+  assert.ok(publicProject.includes("Copy project link"));
+  assert.ok((await text("/projects")).includes('href="/projects/public-project"'));
   assert.ok(publicProject.includes('href="/owner"'));
   assert.ok(publicProject.includes("PUBLIC PROJECT"));
   assert.ok(!publicProject.includes("PRIVATE BODY"));
   assert.ok(!publicProject.includes(image));
   assert.ok(
-    (await text(`/projects/${project}`, "owner")).includes("PRIVATE BODY"),
+    (await text("/projects/public-project", "owner")).includes("PRIVATE BODY"),
   );
   assert.ok(
     !(await text(`/sessions/${session}`)).includes(
@@ -391,7 +400,11 @@ try {
   assert.equal((await get(bannerUrl)).status, 404);
   assert.equal((await get(bannerUrl, "owner")).status, 200);
   assert.equal((await get(bannerUrl, "admin")).status, 200);
-  const detail = await text(`/projects/${created.id}`, "owner");
+  assert.equal(saved.headers.get("location"), "/projects/created-over-http");
+  assert.equal((await get(`/projects/${created.id}`)).status, 404);
+  assert.equal((await get("/projects/created-over-http")).status, 404);
+  const detail = await text("/projects/created-over-http", "owner");
+  assert.ok(!detail.includes("Copy project link"));
   assert.ok(detail.includes("Runtime <strong>action</strong> verification"));
   assert.ok(detail.includes("<h4>Long-form project story.</h4>"));
   assert.ok(detail.includes('alt="Blue prototype"'));
@@ -469,13 +482,13 @@ try {
         assert.equal((await get(route, "owner")).status, 404);
       }
       assert.equal((await get("/browseruser", "admin")).status, 200);
-      for (const route of ["/", "/makers", "/owner", `/projects/${project}`, `/sessions/${session}`]) {
+      for (const route of ["/", "/makers", "/owner", "/projects/public-project", `/sessions/${session}`]) {
         for (const viewer of [undefined, "owner"] as const) {
           const html = await text(route, viewer);
           assert.ok(!html.includes(avatar) && !html.includes("browseruser"), route);
         }
       }
-      assert.ok((await text(`/projects/${project}`, "admin")).includes('href="/browseruser"'));
+      assert.ok((await text("/projects/public-project", "admin")).includes('href="/browseruser"'));
       const changeVisibility = async (value: string) => {
         await account.goto(base + "/dashboard");
         await privacy.selectOption(value);
@@ -485,7 +498,7 @@ try {
       await changeVisibility("public");
       assert.equal((await get(avatar)).status, 200);
       assert.ok((await text("/makers")).includes(avatar));
-      assert.ok((await text(`/projects/${project}`)).includes('href="/browseruser"'));
+      assert.ok((await text("/projects/public-project")).includes('href="/browseruser"'));
       await changeVisibility("private");
       assert.equal((await get("/browseruser")).status, 404);
       assert.equal((await get(avatar, "owner")).status, 404);
@@ -513,6 +526,18 @@ try {
       await checkProjectDialog(account, base, path.join(uploads, `${image}.jpg`));
       const newProject = (await db.query("SELECT visibility,status,repo_url FROM projects WHERE title='Mobile project'")).rows;
       assert.deepEqual(newProject, [{visibility:"public", status:"pending", repo_url:"https://example.org/project"}]);
+      await account.goto(base + "/sessions/" + session);
+      await account.getByText("Add an update", { exact: true }).click();
+      await account.getByRole("link", { name: "Mobile project" }).click();
+      const fromSession = account.getByRole("dialog", { name: "Add an update" });
+      await fromSession.waitFor();
+      assert.equal(await fromSession.locator('[name="session_id"]').inputValue(), session);
+      await fromSession.locator('[name="title"]').fill("First prototype");
+      await fromSession.locator('[name="body"]').fill("We tested the sensor.");
+      await fromSession.getByRole("button", { name: "Next" }).click();
+      assert.ok(await fromSession.locator('[name="credits"]').isChecked());
+      await account.keyboard.press("Escape");
+      await fromSession.waitFor({ state: "hidden" });
       await signOut.click();
       await account.waitForURL(base + "/");
       assert.equal(await signOut.count(), 0);
@@ -622,6 +647,7 @@ try {
       await page.getByRole("dialog").locator('[name="owner_id"]').selectOption(owner);
       await page.keyboard.press("Escape");
       await page.goto(`${base}/projects/${created.id}`);
+      await page.waitForURL(base + "/projects/created-over-http");
       // Ensure hydration finishes before exercising React's submit handling.
       await page.waitForFunction(() =>
         Array.from(document.querySelectorAll("form")).some((form) =>
@@ -662,7 +688,7 @@ try {
         const submitted = page.waitForResponse(
           (response) =>
             response.request().method() === "POST" &&
-            new URL(response.url()).pathname === `/projects/${created.id}`,
+            new URL(response.url()).pathname === "/projects/created-over-http",
         );
         await form.getByRole("button", { name: label, exact: true }).click();
         await submitted;
@@ -676,8 +702,12 @@ try {
         );
         assert.equal(result.rows[0].status, decision);
       }
-      assert.equal((await get(`/projects/${created.id}`)).status, 200);
+      assert.equal((await get("/projects/created-over-http")).status, 200);
       assert.equal((await get(bannerUrl)).status, 200);
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.getByRole("button", { name: "Copy project link" }).click();
+      await page.getByText("Link copied", { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + "/projects/created-over-http");
       const directory = await text("/projects");
       assert.ok(directory.includes(bannerUrl));
       assert.ok(directory.includes("Runtime <strong>action</strong> verification"));
@@ -711,16 +741,28 @@ try {
       assert.equal((await get(replacement)).status, 404);
       await page.getByText("Edit project", { exact: true }).click();
       assert.equal(await writeup.inputValue(), "**Revised project story**");
+      await edit.locator('[name="slug"]').fill("renamed-project");
       await edit.locator('[name="remove_banner"]').check();
       await edit.getByRole("button", { name: "Save", exact: true }).click();
       await page.locator("main > img.project-banner").waitFor({ state: "detached" });
       assert.equal((await get(replacement, "admin")).status, 404);
+      await page.waitForURL(base + "/projects/renamed-project");
+      assert.equal((await get("/projects/created-over-http", "owner")).headers.get("location"), "/projects/renamed-project");
+      assert.equal((await get("/projects/created-over-http")).status, 404);
       await page.setViewportSize({ width: 390, height: 844 });
-      const update = page.locator("#new-update");
-      await update.locator("summary").click();
+      const addUpdate = page.getByRole("button", { name: "Add an update", exact: true });
+      await addUpdate.click();
+      const update = page.getByRole("dialog", { name: "Add an update" });
+      const next = update.getByRole("button", { name: "Next" });
+      const back = update.getByRole("button", { name: "Back" });
+      await next.click();
+      assert.ok(await update.locator('[name="session_id"]:invalid').isVisible());
       await update.locator('[name="session_id"]').selectOption(session);
       await update.locator('[name="title"]').fill("Formatting check");
       const entry = update.locator('[name="body"]');
+      await entry.fill("   ");
+      await next.click();
+      assert.ok(await entry.isVisible());
       await entry.fill("Progress");
       await entry.selectText();
       await entry.press("Control+i");
@@ -732,8 +774,30 @@ try {
       await update.getByRole("button", { name: "Preview" }).click();
       await update.locator(".formatting-preview li em").waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await update.locator('[name="credits"]').first().check();
+      await next.click();
+      const contributor = update.locator('[name="credits"]').first();
+      await next.click();
+      assert.ok(await contributor.isVisible());
+      await contributor.check();
+      const photos = update.locator('[name="photos"]');
+      await photos.setInputFiles(path.join(uploads, `${image}.jpg`));
+      await update.locator('[name="photo_description"]').fill("Progress photo");
+      await back.click();
+      assert.equal(await entry.inputValue(), "- *Progress*\n- Next step");
+      await next.click();
+      await page.keyboard.press("Escape");
+      await update.waitFor({ state: "hidden" });
+      await addUpdate.click();
+      assert.ok(await contributor.isChecked());
+      assert.ok((await photos.inputValue()).endsWith(image + ".jpg"));
+      await next.click();
+      await update.locator(".project-summary li em").waitFor();
+      assert.ok(await update.locator(".project-summary").getByText(/CREA SESSION/).isVisible());
+      assert.ok(await update.locator('[value="private"]').isChecked());
+      assert.ok(await update.evaluate((el) => el.scrollWidth <= el.clientWidth));
       await update.getByRole("button", { name: "Add an update", exact: true }).click();
+      await update.waitFor({ state: "hidden" });
+      await page.getByRole("img", { name: "Progress photo" }).waitFor();
       await page.locator(".community-update-body .formatted-text li em").filter({ hasText: "Progress" }).waitFor();
       assert.ok((await text(`/sessions/${session}`, "owner")).includes("<li><em>Progress</em></li>"));
       assert.ok(!(await text(`/sessions/${session}`)).includes("Formatting check"));
@@ -795,6 +859,7 @@ try {
   await db.query("UPDATE projects SET visibility='private' WHERE id=$1", [
     project,
   ]);
+  assert.equal((await get("/projects/public-project")).status, 404);
   assert.equal((await get(`/projects/${project}`)).status, 404);
   assert.equal((await get(`/api/media/${image}`)).status, 404);
   const home = await text("/");

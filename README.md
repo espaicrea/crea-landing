@@ -55,6 +55,14 @@ UPDATE users SET role = 'admin' WHERE id = '<verified-uuid>' AND github_id IS NU
 
 Choose **Create a project** in My workspace or Projects. Enter a title and short description, optionally add a banner, full write-up and project link, then choose who can see it. Projects start with **Public** selected. Public projects go to the moderation queue. Closing and reopening the dialog on the same page keeps your draft, including the selected image. Leaving or reloading the page clears it.
 
+Projects have a short address such as `/projects/plantify`. Set it in **Details** or leave it blank to generate one from the title. Duplicate generated names get a number, starting with `-2`. Custom names accept up to 60 ASCII letters, numbers and single hyphens between words. UUIDs are reserved for older links.
+
+Changing the title keeps the address. Owners and admins can change the address in **Edit project**. Earlier addresses and UUID links redirect to the current address after the usual access check. The **Copy project link** button appears on approved public projects. Migration 009 assigns addresses to existing projects in creation order.
+
+## Adding a session update
+
+On the project page, choose **Add an update**. Select an open session, enter a title and describe your progress. Select at least one contributor, optionally attach photos, then review the summary and choose visibility. Updates start with **Private** selected. Starting from a session page preselects that session. Closing and reopening the dialog on the same page keeps the draft and photos.
+
 ## Product rules
 
 - Owners add or remove teammates by their community username. The owner is always a team member. Teammates can create and edit project updates. Only owners/admins edit project details or the team. Projects can link to any HTTP or HTTPS website, including a GitHub repository.

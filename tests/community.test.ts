@@ -136,6 +136,43 @@ beforeEach(async () => {
     username: member.username,
   });
 });
+test("project addresses normalize titles, handle duplicates and reserve UUID paths", async () => {
+  const create = (title: string, slug?: string) =>
+    service.saveProject(db, owner, {
+      title, slug, description: "Demo", repo_url: "", visibility: "private",
+    });
+  const first = await create("🌱 L’Hort intel·ligent de Gràcia!");
+  assert.equal(first.projectSlug, "l-hort-intel-ligent-de-gracia");
+  assert.equal((await create("🌱 L’Hort intel·ligent de Gràcia!")).projectSlug, first.projectSlug + "-2");
+  assert.equal((await create("🚀")).projectSlug, "project");
+  assert.equal((await create(projectId)).projectSlug, "p-" + projectId);
+  assert.equal((await create("Demo", "Plantify")).projectSlug, "plantify");
+  for (const slug of [projectId, "bad/path", "hello--world", "x".repeat(61)]) {
+    await assert.rejects(create("Demo", slug), { code: "invalidProjectSlug" });
+  }
+  assert.equal(await q.projectById(first.projectSlug, stranger, db), null);
+  assert.equal((await q.projectById(first.projectSlug, owner, db))?.id, first.projectId);
+});
+
+test("project aliases remain reserved and respect current access after renaming", async () => {
+  const original = await getProject();
+  assert.equal(original.slug, "test-project");
+  const edit = { ...original, title: "Another title" };
+  assert.equal((await service.saveProject(db, owner, edit)).projectSlug, original.slug);
+  await service.saveProject(db, owner, { ...await getProject(), slug: "my-project" });
+  assert.equal((await q.projectById(original.slug, member, db))?.slug, "my-project");
+  assert.equal(await q.projectById(original.slug, null, db), null);
+  await assert.rejects(tx(() => service.saveProject(db, stranger, {
+    title: "Another project", slug: original.slug, description: "Demo", repo_url: "", visibility: "public",
+  })), { code: "23505", constraint: "project_slugs_pkey" });
+  await approveProject();
+  for (const key of [projectId, original.slug, "my-project"]) {
+    assert.equal((await q.projectById(key, null, db))?.id, projectId);
+  }
+  await service.saveProject(db, owner, { ...await getProject(), slug: original.slug });
+  assert.equal((await q.projectById("my-project", owner, db))?.slug, original.slug);
+});
+
 test("local credentials stay separate from profiles and GitHub identities", async () => {
   const form = new FormData();
   const password = " a long passphrase ";

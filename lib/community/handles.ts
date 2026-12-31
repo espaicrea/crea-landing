@@ -22,3 +22,15 @@ export function usernameConflict(error: unknown) {
   const pg = error as { code?: string; constraint?: string };
   return pg?.code === "23505" && pg.constraint === "users_username_key";
 }
+
+export function projectPath(slug: string) {
+  return `/projects/${encodeURIComponent(slug)}`;
+}
+
+export function projectUUID(value: string) {
+  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+}
+
+export function validProjectSlug(value: string) {
+  return value.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) && !projectUUID(value);
+}

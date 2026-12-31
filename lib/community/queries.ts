@@ -1,3 +1,4 @@
+import { projectUUID, validProjectSlug } from "./handles";
 import { configured, pool, type Database } from "./db";
 import { makerAccessSQL, publicMakerSQL, publicProjectSQL, publicSubmissionSQL } from "./policy";
 import type { Media, Project, Session, Submission, User } from "./types";
@@ -21,11 +22,15 @@ export async function projectById(
   db?: Database,
 ): Promise<Project | null> {
   if (!db && !configured()) return null;
+  const key = projectId.toLowerCase();
+  const byId = projectUUID(key);
+  if (!byId && !validProjectSlug(key)) return null;
   return (
     (
       await (db || pool()).query<Project>(
-        `SELECT p.* FROM projects p WHERE p.id=$1 AND (${publicProjectSQL()} OR $3 OR p.owner_id=$2 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2))`,
-        [projectId, user?.id ?? null, user?.role === "admin"],
+        `SELECT p.* FROM projects p WHERE p.id=${byId ? "$1" : "(SELECT project_id FROM project_slugs WHERE slug=$1)"}
+         AND (${publicProjectSQL()} OR $3 OR p.owner_id=$2 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2))`,
+        [key, user?.id ?? null, user?.role === "admin"],
       )
     ).rows[0] ?? null
   );
@@ -57,7 +62,7 @@ export async function submissions(
   if (!db && !configured()) return [];
   return (
     await (db || pool()).query<Submission>(
-      `SELECT s.*,p.title AS project_title,e.title AS session_title FROM submissions s JOIN projects p ON p.id=s.project_id JOIN sessions e ON e.id=s.session_id WHERE ($1::uuid IS NULL OR s.project_id=$1) AND ($2::uuid IS NULL OR s.session_id=$2) AND (${publicSubmissionSQL()} OR $4 OR p.owner_id=$3 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$3)) ORDER BY e.date DESC,s.created_at DESC`,
+      `SELECT s.*,p.slug AS project_slug,p.title AS project_title,e.title AS session_title FROM submissions s JOIN projects p ON p.id=s.project_id JOIN sessions e ON e.id=s.session_id WHERE ($1::uuid IS NULL OR s.project_id=$1) AND ($2::uuid IS NULL OR s.session_id=$2) AND (${publicSubmissionSQL()} OR $4 OR p.owner_id=$3 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$3)) ORDER BY e.date DESC,s.created_at DESC`,
       [
         filter.projectId ?? null,
         filter.sessionId ?? null,
@@ -155,7 +160,7 @@ export async function makerWork(
     args,
   );
   const work = await db.query<Submission>(
-    `SELECT s.*,p.title AS project_title,e.title AS session_title FROM submissions s JOIN submission_credits c ON c.submission_id=s.id AND c.user_id=$1 JOIN projects p ON p.id=s.project_id JOIN sessions e ON e.id=s.session_id WHERE (${publicSubmissionSQL()} OR $3 OR p.owner_id=$2 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2)) ORDER BY e.date DESC,s.created_at DESC`,
+    `SELECT s.*,p.slug AS project_slug,p.title AS project_title,e.title AS session_title FROM submissions s JOIN submission_credits c ON c.submission_id=s.id AND c.user_id=$1 JOIN projects p ON p.id=s.project_id JOIN sessions e ON e.id=s.session_id WHERE (${publicSubmissionSQL()} OR $3 OR p.owner_id=$2 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2)) ORDER BY e.date DESC,s.created_at DESC`,
     args,
   );
   return { own: own.rows, work: work.rows };

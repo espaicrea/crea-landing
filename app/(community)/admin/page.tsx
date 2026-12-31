@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { makerPath } from "@/lib/community/handles";
+import { makerPath, projectPath } from "@/lib/community/handles";
 import { redirect } from "next/navigation";
 import { viewer } from "@/lib/community/auth";
 import { pool } from "@/lib/community/db";
@@ -90,7 +90,7 @@ export default async function AdminPage() {
               </a>
             )}
             <p>
-              <Link className="underline font-bold" href={`/projects/${p.id}`}>
+              <Link className="underline font-bold" href={projectPath(p.slug)}>
                 {c.manage}
               </Link>
             </p>
@@ -144,7 +144,7 @@ export default async function AdminPage() {
             </summary>
             <Link
               className="community-button secondary"
-              href={`/projects/${p.id}`}
+              href={projectPath(p.slug)}
             >
               {c.manage}
             </Link>
@@ -165,7 +165,7 @@ export default async function AdminPage() {
             </summary>
             <SubmissionView submission={s} c={c} isAdmin />
             <Link
-              href={`/projects/${s.project_id}#update-${s.id}`}
+              href={`${projectPath(s.project_slug ?? s.project_id)}#update-${s.id}`}
               className="community-button secondary"
             >
               {c.editUpdate}

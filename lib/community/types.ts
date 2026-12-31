@@ -18,6 +18,7 @@ export type User = {
   deleted_at: Date | null;
 };
 export type Project = {
+  slug: string;
   id: string;
   owner_id: string;
   title: string;
@@ -55,6 +56,7 @@ export type Submission = {
   status: Status;
   review_note: string;
   version: number;
+  project_slug?: string;
   project_title?: string;
   session_title?: string;
 };
@@ -69,6 +71,7 @@ export class DomainError extends Error {
       | "conflict"
       | "memberMissing"
       | "invalidSocial"
+      | "invalidProjectSlug"
       | "confirmDeleteUser"
       | "imageError"
       | "tooManyImages",

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { viewer, hashToken, issueSession, setSessionCookie, SESSION_COOKIE } from "@/lib/community/auth";
 import { updateAccount } from "@/lib/community/account";
-import { usernameConflict } from "@/lib/community/handles";
+import { projectPath, usernameConflict } from "@/lib/community/handles";
 import { pool, transaction } from "@/lib/community/db";
 import { DomainError, type User } from "@/lib/community/types";
 import * as service from "@/lib/community/service";
@@ -103,7 +103,7 @@ export async function communityAction(
             ? await service.saveProject(db, current, data, images[0]?.id)
             : await service.saveSubmission(db, current, data, images);
           removedImages = result.removedImages;
-          destination = `/projects/${result.projectId}`;
+          destination = projectPath(result.projectSlug);
           break;
         }
         case "session": {
@@ -145,6 +145,8 @@ export async function communityAction(
       return {
         error: error.code === "closed" ? copy.closedError : copy[error.code],
       };
+    if ((error as { constraint?: string }).constraint === "project_slugs_pkey")
+      return { error: copy.projectSlugTaken };
     if ((error as { code?: string }).code === "23505")
       return { error: copy.duplicate };
     console.error("Community action failed", action);

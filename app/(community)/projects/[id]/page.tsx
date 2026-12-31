@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { makerPath } from "@/lib/community/handles";
-import { notFound } from "next/navigation";
-import { z } from "zod";
+import { makerPath, projectPath } from "@/lib/community/handles";
+import { notFound, redirect } from "next/navigation";
+import { cache } from "react";
+import { markdownText } from "@/lib/community/markdown";
+import CopyProjectLink from "@/components/community/CopyProjectLink";
 import { viewer } from "@/lib/community/auth";
 import {
   projectById,
@@ -9,8 +11,8 @@ import {
   sessions,
   submissions,
 } from "@/lib/community/queries";
-import { communityCopy, communityMetadata } from "@/lib/community/locale";
-import { canIdentifyMaker, canManageProject } from "@/lib/community/policy";
+import { communityCopy } from "@/lib/community/locale";
+import { canIdentifyMaker, canManageProject, publicProject } from "@/lib/community/policy";
 import {
   Heading,
   State,
@@ -27,27 +29,53 @@ import SubmissionView, {
   SubmissionForm,
 } from "@/components/community/SubmissionView";
 
-export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
-  return communityMetadata("projects", (await params).id);
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+const loadProject = cache(async (key: string) => {
+  const user = await viewer();
+  const project = await projectById(key, user);
+  if (!project) notFound();
+  return { project, user, path: projectPath(project.slug) };
+});
+
+export async function generateMetadata({ params }: Props) {
+  const { project, path } = await loadProject((await params).id);
+  const title = `${project.title} | [crea]`;
+  if (!publicProject(project)) return { title, robots: { index: false } };
+  const description = markdownText(project.description).slice(0, 180);
+  return {
+    title,
+    description,
+    alternates: { canonical: path },
+    openGraph: {
+      title, description, url: path,
+      images: project.banner_id ? [`/api/media/${project.banner_id}`] : [],
+    },
+  };
 }
 
-export default async function ProjectPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<{ session?: string }>;
-}) {
-  const { id } = await params;
-  if (!z.string().uuid().safeParse(id).success) notFound();
-  const [user, c] = await Promise.all([viewer(), communityCopy()]);
-  const project = await projectById(id, user);
-  if (!project) notFound();
-  const [members, events, updates, query] = await Promise.all([
+export default async function ProjectPage({ params, searchParams }: Props) {
+  const { id: key } = await params;
+  const { project, user, path } = await loadProject(key);
+  const query = await searchParams;
+  if (key !== project.slug) {
+    // Resolve UUIDs and earlier names only after checking access.
+    const search = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) {
+      if (Array.isArray(value)) value.forEach((v) => search.append(name, v));
+      else if (value !== undefined) search.append(name, value);
+    }
+    redirect(search.size ? `${path}?${search}` : path);
+  }
+  const { id } = project;
+  const [members, events, updates, c] = await Promise.all([
     team(id),
     sessions(),
     submissions(user, { projectId: id }),
-    searchParams,
+    communityCopy(),
   ]);
   const manage = !!user && canManageProject(user, project),
     contribute = manage || members.some((m) => m.id === user?.id);
@@ -58,6 +86,7 @@ export default async function ProjectPage({
     <>
       <Heading eyebrow={c.projects} title={project.title}>
         {contribute && <State item={project} c={c} />}
+        {publicProject(project) && <CopyProjectLink path={path} />}
       </Heading>
       <ProjectBanner project={project} />
       <div className="community-split">
@@ -140,7 +169,22 @@ export default async function ProjectPage({
         </section>
       )}
       <section className="community-section">
-        <h2>{c.updates}</h2>
+        <div className="project-list-heading">
+          <h2>{c.updates}</h2>
+          {contribute && user && available.length > 0 && (
+            <SubmissionForm
+              projectId={id}
+              team={members}
+              sessions={available}
+              c={c}
+              currentUser={user.id}
+              preferredSession={available.find((s) => s.id === query.session)?.id}
+            />
+          )}
+        </div>
+        {contribute && !available.length && (
+          <p id="new-update" className="community-hint">{c.noOpenSessions}</p>
+        )}
         {updates.length ? (
           updates.map((s) => (
             <SubmissionView
@@ -155,27 +199,6 @@ export default async function ProjectPage({
           ))
         ) : (
           <p className="community-empty">{c.noUpdates}</p>
-        )}
-        {contribute && user && (
-          <details id="new-update" open={!!query.session}>
-            <summary>{c.newUpdate}</summary>
-            {available.length ? (
-              <SubmissionForm
-                projectId={id}
-                team={members}
-                sessions={available}
-                c={c}
-                currentUser={user.id}
-                preferredSession={
-                  available.some((s) => s.id === query.session)
-                    ? query.session
-                    : undefined
-                }
-              />
-            ) : (
-              <p>{c.noOpenSessions}</p>
-            )}
-          </details>
         )}
       </section>
     </>

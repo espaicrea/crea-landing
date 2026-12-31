@@ -22,43 +22,66 @@ import {
 import { communityAction } from "@/app/community-actions";
 import { useLanguage } from "@/components/LanguageProvider";
 import { dictionary } from "@/lib/community/i18n";
+import { validProjectSlug } from "@/lib/community/handles";
 import { webLink } from "@/lib/community/markdown";
 import FormattedText from "./FormattedText";
 
-export default function NewProjectDialog({
+export default function CreationDialog({
+  action,
+  openOnMount = false,
   basics,
   details,
 }: {
+  action: "project" | "submission";
+  openOnMount?: boolean;
   basics: ReactNode;
   details: ReactNode;
 }) {
   const c = dictionary(useLanguage().locale);
+  const isUpdate = action === "submission";
+  const label = isUpdate ? c.newUpdate : c.newProject;
+  const hash = isUpdate ? "#new-update" : "#new-project";
+  const defaultVisibility = isUpdate ? "private" : "public";
+  const hints = isUpdate
+    ? { private: c.privateHint, public: c.publicUpdateHint }
+    : { private: c.privateProjectHint, public: c.publicProjectHint };
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState(0);
-  const [summary, setSummary] = useState({ title: "", description: "" });
+  const [summary, setSummary] = useState({
+    title: "",
+    description: "",
+    session: "",
+  });
   const [state, submit, pending] = useActionState(communityAction, {});
   const [submitted, setSubmitted] = useState(false);
-  const steps = [c.projectBasics, c.projectDetails, c.visibility];
+  const steps = [
+    c.projectBasics,
+    isUpdate ? c.updateDetails : c.projectDetails,
+    c.visibility,
+  ];
   const last = step === steps.length - 1;
 
   function open() {
     dialog.current?.showModal();
     body.current
-      ?.querySelector<HTMLElement>("[data-step]:not([hidden]) input")
+      ?.querySelector<HTMLElement>(
+        "[data-step]:not([hidden]) :is(input:not([type=hidden]),select,textarea)",
+      )
       ?.focus();
   }
 
-  // Keep old links to /dashboard#new-project working.
+  // Support direct links from the dashboard and session pages.
   useEffect(() => {
     function openFromHash() {
-      if (location.hash === "#new-project" && !dialog.current?.open) open();
+      if (location.hash === hash && !dialog.current?.open) open();
     }
-    openFromHash();
+    if (openOnMount) open();
+    else openFromHash();
     window.addEventListener("hashchange", openFromHash);
     return () => window.removeEventListener("hashchange", openFromHash);
-  }, []);
+  }, [hash, openOnMount]);
 
   useEffect(() => {
     if (!dialog.current?.open || !body.current) return;
@@ -74,11 +97,30 @@ export default function NewProjectDialog({
     const fields = body.current!.querySelectorAll<
       HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
     >("[data-step]:not([hidden]) :is(input,textarea,select)");
+    const data = new FormData(event.currentTarget);
     for (const field of fields) {
-      if (field.name === "title" || field.name === "description") {
+      if (["title", "description", "body"].includes(field.name)) {
         field.setCustomValidity(
-          field.value.trim() ? "" : c.projectBasicsRequired,
+          field.value.trim()
+            ? ""
+            : isUpdate
+              ? c.updateBasicsRequired
+              : c.projectBasicsRequired,
         );
+      } else if (field.name === "credits") {
+        field.setCustomValidity(data.has("credits") ? "" : c.creditsRequired);
+      } else if (field instanceof HTMLInputElement && field.name === "photos") {
+        const photos = Array.from(field.files ?? []);
+        field.setCustomValidity(
+          photos.length > 6
+            ? c.tooManyImages
+            : photos.some((photo) => photo.size > 5 * 1024 * 1024)
+              ? c.imageError
+              : "",
+        );
+      } else if (field.name === "slug") {
+        const slug = field.value.trim().toLowerCase();
+        field.setCustomValidity(slug && !validProjectSlug(slug) ? c.invalidProjectSlug : "");
       } else if (field.name === "repo_url") {
         field.setCustomValidity(
           field.value && !webLink(field.value) ? c.projectLinkInvalid : "",
@@ -88,16 +130,18 @@ export default function NewProjectDialog({
     }
     if (!last) {
       if (step === 0) {
-        const data = new FormData(event.currentTarget);
+        const session = event.currentTarget.querySelector<HTMLSelectElement>(
+          'select[name="session_id"]',
+        );
         setSummary({
           title: String(data.get("title")).trim(),
-          description: String(data.get("description")).trim(),
+          description: String(data.get(isUpdate ? "body" : "description")).trim(),
+          session: session?.selectedOptions[0]?.text ?? "",
         });
       }
       setStep(step + 1);
       return;
     }
-    const data = new FormData(event.currentTarget);
     setSubmitted(true);
     startTransition(() => submit(data));
   }
@@ -107,11 +151,12 @@ export default function NewProjectDialog({
       <button
         type="button"
         className="community-button"
+        id={hash.slice(1)}
         aria-haspopup="dialog"
         onClick={open}
       >
         <Plus size={19} aria-hidden="true" />
-        {c.newProject}
+        {label}
       </button>
       <dialog
         ref={dialog}
@@ -121,7 +166,7 @@ export default function NewProjectDialog({
           if (pending) event.preventDefault();
         }}
         onClose={() => {
-          if (location.hash === "#new-project")
+          if (location.hash === hash)
             history.replaceState(
               history.state,
               "",
@@ -134,7 +179,7 @@ export default function NewProjectDialog({
         }}
       >
         <header className="project-dialog-header">
-          <h2 id={titleId}>{c.newProject}</h2>
+          <h2 id={titleId}>{label}</h2>
           <button
             type="button"
             disabled={pending}
@@ -161,7 +206,7 @@ export default function NewProjectDialog({
           noValidate
           aria-busy={pending}
         >
-          <input type="hidden" name="action" value="project" />
+          <input type="hidden" name="action" value={action} />
           <div
             className="project-step-body"
             ref={body}
@@ -178,6 +223,9 @@ export default function NewProjectDialog({
             <div data-step hidden={!last}>
               {last && (
                 <div className="project-summary">
+                  {summary.session && (
+                    <p className="community-hint">{summary.session}</p>
+                  )}
                   <h3>{summary.title}</h3>
                   <FormattedText
                     className="line-clamp-3"
@@ -196,14 +244,14 @@ export default function NewProjectDialog({
                         type="radio"
                         name="visibility"
                         value={value}
-                        defaultChecked={!isPrivate}
+                        defaultChecked={value === defaultVisibility}
                       />
                       <span>
                         <strong>
                           <Icon size={17} aria-hidden="true" />
                           {c[value]}
                         </strong>
-                        {isPrivate ? c.privateProjectHint : c.publicProjectHint}
+                        {hints[value]}
                       </span>
                     </label>
                   );
@@ -235,7 +283,7 @@ export default function NewProjectDialog({
               className="community-button"
               disabled={pending}
             >
-              {pending ? c.saving : last ? c.newProject : c.nextStep}
+              {pending ? c.saving : last ? label : c.nextStep}
               {!last && <ArrowRight size={17} aria-hidden="true" />}
             </button>
           </div>

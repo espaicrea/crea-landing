@@ -1,10 +1,11 @@
 import Image from "next/image";
 import Link from "next/link";
-import { makerPath } from "@/lib/community/handles";
+import { makerPath, projectPath } from "@/lib/community/handles";
 import { viewer } from "@/lib/community/auth";
 import { canIdentifyMaker } from "@/lib/community/policy";
 import { credits, media } from "@/lib/community/queries";
 import type { Session, Submission, User } from "@/lib/community/types";
+import CreationDialog from "./CreationDialog";
 import ActionForm from "./ActionForm";
 import FormattedText from "./FormattedText";
 import FormattingField from "./FormattingField";
@@ -38,8 +39,8 @@ export async function SubmissionForm({
     ? await credits(submission.id)
     : team.filter((u) => u.id === currentUser);
   const photos = submission ? await media(submission.id) : [];
-  return (
-    <ActionForm key={submission?.version} action="submission" label={submission ? c.save : c.newUpdate}>
+  const basics = (
+    <>
       <Hidden name="project_id" value={projectId} />
       {submission ? (
         <>
@@ -59,7 +60,7 @@ export async function SubmissionForm({
             </option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                [crea] #{s.number} · {s.title} · {s.date}
+                [crea] #{s.number} · {s.date.split("-").reverse().join("/")} · {s.title}
               </option>
             ))}
           </select>
@@ -81,7 +82,10 @@ export async function SubmissionForm({
         rows={6}
         defaultValue={submission?.body}
       />
-      <Visibility value={submission?.visibility} c={c} />
+    </>
+  );
+  const details = (
+    <>
       <fieldset className="community-credit-box">
         <legend>{c.credits}</legend>
         <p className="community-hint">{c.creditsHint}</p>
@@ -121,6 +125,24 @@ export async function SubmissionForm({
       <Field label={c.photoDescription}>
         <input name="photo_description" maxLength={300} />
       </Field>
+    </>
+  );
+  if (!submission) {
+    return (
+      <CreationDialog
+        key={sessions.map((session) => session.id).join(",")}
+        openOnMount={!!preferredSession}
+        action="submission"
+        basics={basics}
+        details={details}
+      />
+    );
+  }
+  return (
+    <ActionForm key={submission.version} action="submission" label={c.save}>
+      {basics}
+      <Visibility value={submission.visibility} c={c} />
+      {details}
       <p className="community-hint">{c.reviewHint}</p>
     </ActionForm>
   );
@@ -151,7 +173,7 @@ export default async function SubmissionView({
         <Link href={`/sessions/${submission.session_id}`}>
           {submission.session_title}
         </Link>
-        <Link href={`/projects/${submission.project_id}`}>
+        <Link href={projectPath(submission.project_slug ?? submission.project_id)}>
           {submission.project_title}
         </Link>
       </div>

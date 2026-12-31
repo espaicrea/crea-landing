@@ -1,3 +1,4 @@
+import { projectPath } from "@/lib/community/handles";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
@@ -84,7 +85,7 @@ export default async function SessionPage({
                   <Link
                     className="community-button secondary"
                     key={p.id}
-                    href={`/projects/${p.id}?session=${session.id}#new-update`}
+                    href={`${projectPath(p.slug)}?session=${session.id}#new-update`}
                   >
                     {p.title}
                   </Link>
@@ -111,7 +112,7 @@ export default async function SessionPage({
               <li key={s.id}>
                 <Link
                   className="font-bold underline"
-                  href={`/projects/${s.project_id}#update-${s.id}`}
+                  href={`${projectPath(s.project_slug ?? s.project_id)}#update-${s.id}`}
                 >
                   {s.project_title}: {s.title}
                 </Link>
